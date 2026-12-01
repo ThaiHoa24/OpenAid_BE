@@ -32,8 +32,8 @@ OpenAid giải quyết trọn vẹn bốn nhóm nghiệp vụ cốt lõi:
 | **Hồ sơ & Context User (`users`)** | **Hoàn thành** | Xem/cập nhật hồ sơ cá nhân (`/api/users/profile`: `fullName`, `phoneNumber`, `avatarUrl`), tra cứu danh sách tổ chức và vai trò tham gia (`/api/users/memberships`). |
 | **Phân quyền 2 tầng (RBAC)** | **Hoàn thành** | **Cấp hệ thống:** `SystemRole` (`USER`, `ADMIN`) bảo vệ bởi `JwtAuthGuard` và `RolesGuard` toàn cục.<br>**Cấp tổ chức:** `OrganizationRole` (`MEMBER`, `ORGANIZER`) bảo vệ bởi `OrganizationAccessService`. |
 | **Tổ chức (`organizations`)** | **Hoàn thành** | Danh sách/chi tiết tổ chức kèm `_count` (`events`, `members`); tạo tổ chức tự động gán `ORGANIZER` cho người tạo trong transaction; cập nhật thông tin và mời thành viên. |
-| **Quản trị hệ thống (`admin`)** | **Hoàn thành** | Danh sách tổ chức chờ duyệt (`ADM-01`), duyệt/từ chối/đình chỉ tổ chức kèm `rejectionReason` và `TransparencyLog` (`ADM-02`), danh sách user kèm `memberships` & `_count` (`ADM-03`), khóa/mở khóa tài khoản (`ADM-04`), quản lý và kiểm duyệt sự kiện toàn hệ thống (`ADM-05`, `ADM-06`). |
-| **Chiến dịch & Danh mục (`events`)** | **Hoàn thành** | Vòng đời chiến dịch (`DRAFT` → `PUBLISHED` → `CLOSED` / `CANCELLED`), quản lý `VolunteerRole` và `DonationNeed`, danh mục `ItemType`, `Unit` & `areas` (`GET /api/events/catalogs/areas`), phân loại theo `category`. |
+| **Quản trị hệ thống (`admin`)** | **Hoàn thành** | Danh sách tổ chức chờ duyệt (`ADM-01`), duyệt/từ chối/đình chỉ tổ chức kèm `rejectionReason` và `TransparencyLog` (`ADM-02`), danh sách user kèm `memberships` & `_count` (`ADM-03`), khóa/mở khóa tài khoản (`ADM-04`), quản lý, phê duyệt/từ chối chiến dịch (`PENDING_APPROVAL` → `PUBLISHED` / `REJECTED` kèm `rejectionReason`) và kiểm duyệt sự kiện toàn hệ thống (`ADM-05`, `ADM-06`). |
+| **Chiến dịch & Danh mục (`events`)** | **Hoàn thành** | Vòng đời chiến dịch có kiểm duyệt (`DRAFT` → `PENDING_APPROVAL` → `PUBLISHED` / `REJECTED` → `CLOSED` / `CANCELLED`), lưu/cập nhật/trả về ảnh bìa chiến dịch (`imageUrl`), quản lý `VolunteerRole` và `DonationNeed`, danh mục `ItemType`, `Unit` & `areas` (`GET /api/events/catalogs/areas`), phân loại theo `category`. |
 | **Tình nguyện viên (`volunteers`)** | **Hoàn thành** | Ứng tuyển TNV (`VOL-01`), xem đơn cá nhân (`VOL-02`), danh sách theo sự kiện (`VOL-03`), duyệt/từ chối kèm `rejectionReason` (`VOL-04`), Check-in / Check-out ca trực (`VOL-05`, `VOL-06`). |
 | **Quyên góp (`donations`)** | **Hoàn thành** | Đăng ký quyên góp sinh Tracking ID (`TRK-...`) hỗ trợ `photoUrl`, xem lịch sử cá nhân, tiếp nhận vào kho (`RECEIVED`) hoặc từ chối (`REJECTED`) kèm cập nhật `Inventory` và `TransparencyLog`, hủy đơn `PENDING`. |
 | **Kho bãi & Đóng kiện (`inventory`, `batches`)** | **Hoàn thành** | Truy vấn tồn kho bảo toàn theo tổ chức & sự kiện, đóng lô hàng từ các khoản `RECEIVED`, chuyển trạng thái `READY`, đối soát `returnedQuantity` / `lostQuantity` sau chuyến đi. |
@@ -86,8 +86,8 @@ OpenAid_BE/
 ├── .github/workflows/ci.yml    # Pipeline CI: validate schema, build, lint, test
 ├── docs/                       # Tài liệu đồ án, API Contract, SRS, ERD & sơ đồ thiết kế
 ├── prisma/
-│   ├── migrations/             # Lịch sử migrations PostgreSQL (init, otp_verification, chat_history)
-│   ├── schema.prisma           # Models, enums & ràng buộc quan hệ (gồm ChatConversation, ChatMessage)
+│   ├── migrations/             # Lịch sử migrations PostgreSQL (init, otp_verification, chat_history, event_approval_workflow, event_image_url)
+│   ├── schema.prisma           # Models, enums & ràng buộc quan hệ (gồm Event.imageUrl, Event approval fields, ChatConversation, ChatMessage)
 │   └── seed.mjs                # Script nạp dữ liệu mẫu (users, orgs, events, batches, trips...)
 ├── scripts/check-db.mjs        # Kiểm tra kết nối DB và độ khớp Prisma schema
 ├── src/
@@ -201,7 +201,7 @@ npm run start:prod
 | **Users** | `GET` / `PATCH` | `/api/users/profile`, `/memberships` | Bearer JWT | Xem/cập nhật hồ sơ & tổ chức tham gia |
 | **Organizations** | `GET` / `POST` / `PATCH` | `/api/organizations*` | Công khai / JWT / `ORGANIZER` | Tra cứu, đăng ký tổ chức, cập nhật & mời thành viên |
 | **Admin** | `GET` / `PATCH` | `/api/admin/organizations*`, `/users*`, `/events*` | `ADMIN` | Duyệt tổ chức, quản lý user & kiểm duyệt sự kiện |
-| **Events** | `GET` / `POST` / `PATCH` / `DELETE` | `/api/events*`, `/catalogs/*` | Công khai / `ORGANIZER` | Quản lý chiến dịch, danh mục `item-types`, `units`, `areas`, `donation-needs`, `volunteer-roles` |
+| **Events** | `GET` / `POST` / `PATCH` / `DELETE` | `/api/events*`, `/catalogs/*` | Công khai / `ORGANIZER` | Quản lý chiến dịch (hỗ trợ `imageUrl`, `submitForApproval`), danh mục `item-types`, `units`, `areas`, `donation-needs`, `volunteer-roles` |
 | **Volunteers** | `POST` / `GET` / `PATCH` | `/api/volunteers*` | Bearer JWT / `ORGANIZER` | Ứng tuyển, duyệt đơn, Check-in / Check-out ca trực |
 | **Donations** | `POST` / `GET` / `PATCH` | `/api/donations*` | Bearer JWT / `ORGANIZER` | Cam kết quyên góp sinh Tracking ID, nhập kho (`RECEIVED`) / từ chối, hủy đơn |
 | **Inventory & Batches** | `GET` / `POST` / `PATCH` | `/api/inventory*`, `/api/batches*` | `ORGANIZER` | Tồn kho bảo toàn, đóng lô hàng, chuyển `READY`, đối soát sau chuyến đi |
@@ -235,6 +235,12 @@ npm run start:prod
 ---
 
 ## Các Cập Nhật Gần Đây
+
+### v2.3 — Quy trình Phê duyệt Chiến dịch & Ảnh bìa Chiến dịch (`imageUrl`)
+| Phân loại | Thay đổi |
+| --- | --- |
+| **Ảnh bìa chiến dịch (`Event.imageUrl`)** | Thêm migration `20261201220500_add_event_image_url` (`events.imageUrl TEXT`), khai báo `imageUrl?: string` trong `CreateEventDto` / `UpdateEventDto`, xử lý `trim` / `null` tại `createEvent` (`POST /api/events`) & `updateEvent` (`PATCH /api/events/:id`) và trả về đầy đủ trong `GET /api/events` & `GET /api/events/:id`. |
+| **Quy trình duyệt chiến dịch (Admin Approval)** | Thêm migration `20261201220000_add_event_approval_workflow` bổ sung trạng thái `PENDING_APPROVAL`, `REJECTED` cùng các trường `reviewedById`, `reviewedAt`, `rejectionReason` trên `Event`; hỗ trợ `submitForApproval` khi tạo mới và ghi nhận `TransparencyLog` khi gửi duyệt / xét duyệt. |
 
 ### v2.2 — Trợ lý AI OpenAid & Đồng bộ Lịch sử Chat
 | Phân loại | Thay đổi |

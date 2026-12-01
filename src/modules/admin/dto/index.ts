@@ -12,7 +12,9 @@ import { PaginationDto } from '../../../common/dto/pagination.dto.js';
 
 export const ADMIN_EVENT_STATUS_VALUES = [
   EventStatus.DRAFT,
+  EventStatus.PENDING_APPROVAL,
   EventStatus.PUBLISHED,
+  EventStatus.REJECTED,
   EventStatus.CLOSED,
   EventStatus.CANCELLED,
   'COMPLETED',

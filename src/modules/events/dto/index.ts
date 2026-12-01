@@ -1,6 +1,7 @@
 import { Type } from 'class-transformer';
 import {
   IsArray,
+  IsBoolean,
   IsDateString,
   IsEnum,
   IsInt,
@@ -113,6 +114,23 @@ export class CreateEventDto {
   @IsOptional()
   @IsString()
   category?: string;
+
+  @ApiPropertyOptional({
+    description: 'Đường dẫn ảnh bìa chiến dịch',
+    example: 'https://example.com/campaign-cover.jpg',
+  })
+  @IsOptional()
+  @IsString()
+  imageUrl?: string;
+
+  @ApiPropertyOptional({
+    description:
+      'Gửi ngay chiến dịch sang trạng thái chờ Admin phê duyệt (PENDING_APPROVAL) thay vì lưu bản nháp (DRAFT)',
+    default: false,
+  })
+  @IsOptional()
+  @IsBoolean()
+  submitForApproval?: boolean;
 
   @ApiPropertyOptional({ type: [VolunteerRoleInputDto] })
   @IsOptional()

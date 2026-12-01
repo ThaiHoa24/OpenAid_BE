@@ -207,6 +207,13 @@ export class AdminService {
             isActive: true,
           },
         },
+        reviewedBy: {
+          select: {
+            id: true,
+            email: true,
+            fullName: true,
+          },
+        },
         volunteerRoles: true,
         donationNeeds: {
           include: {
@@ -255,10 +262,43 @@ export class AdminService {
       }
     }
 
+    const isApprovalDecision =
+      event.status === EventStatus.PENDING_APPROVAL &&
+      (targetStatus === EventStatus.PUBLISHED ||
+        targetStatus === EventStatus.REJECTED);
+
+    const updateData: Prisma.EventUpdateInput = {
+      status: targetStatus,
+    };
+
+    if (targetStatus === EventStatus.PUBLISHED) {
+      updateData.reviewedBy = { connect: { id: actor.id } };
+      updateData.reviewedAt = new Date();
+      updateData.rejectionReason = null;
+    } else if (targetStatus === EventStatus.REJECTED) {
+      updateData.reviewedBy = { connect: { id: actor.id } };
+      updateData.reviewedAt = new Date();
+      updateData.rejectionReason = dto.reason?.trim() || 'Không đạt yêu cầu kiểm duyệt của quản trị viên';
+    } else if (
+      (targetStatus === EventStatus.CANCELLED || dto.status === 'SUSPENDED') &&
+      dto.reason?.trim()
+    ) {
+      updateData.rejectionReason = dto.reason.trim();
+    }
+
+    const auditAction =
+      isApprovalDecision && targetStatus === EventStatus.PUBLISHED
+        ? 'EVENT_APPROVED_BY_ADMIN'
+        : isApprovalDecision && targetStatus === EventStatus.REJECTED
+          ? 'EVENT_REJECTED_BY_ADMIN'
+          : dto.status === 'SUSPENDED'
+            ? 'EVENT_SUSPENDED_BY_ADMIN'
+            : 'EVENT_MODERATED_BY_ADMIN';
+
     return this.prisma.$transaction(async (tx) => {
       const updated = await tx.event.update({
         where: { id },
-        data: { status: targetStatus },
+        data: updateData,
         include: {
           organization: {
             select: {
@@ -270,6 +310,22 @@ export class AdminService {
               phoneNumber: true,
               address: true,
               status: true,
+            },
+          },
+          createdBy: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
+              phoneNumber: true,
+              avatarUrl: true,
+            },
+          },
+          reviewedBy: {
+            select: {
+              id: true,
+              email: true,
+              fullName: true,
             },
           },
           volunteerRoles: true,
@@ -285,10 +341,7 @@ export class AdminService {
       await this.transparencyRepo.append(tx, {
         eventId: event.id,
         actorId: actor.id,
-        action:
-          dto.status === 'SUSPENDED'
-            ? 'EVENT_SUSPENDED_BY_ADMIN'
-            : 'EVENT_MODERATED_BY_ADMIN',
+        action: auditAction,
         entityType: TransparencyEntityType.EVENT,
         entityId: event.id,
         oldStatus: event.status,
@@ -299,7 +352,9 @@ export class AdminService {
           moderationAction: dto.status,
           ...(dto.reason?.trim() ? { reason: dto.reason.trim() } : {}),
         },
-        isPublic: true,
+        isPublic:
+          targetStatus === EventStatus.PUBLISHED ||
+          event.status === EventStatus.PUBLISHED,
       });
 
       return updated;

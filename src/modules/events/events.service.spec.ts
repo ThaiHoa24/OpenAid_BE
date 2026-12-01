@@ -205,12 +205,12 @@ describe('EventsService', () => {
     });
   });
 
-  describe('US-09: changeStatus (Publish Event)', () => {
-    it('successfully publishes a DRAFT event when organization is APPROVED and logs audit trail', async () => {
+  describe('US-09: changeStatus (Approval & Publish Workflow)', () => {
+    it('submits a DRAFT event to PENDING_APPROVAL when organizer belongs to APPROVED organization', async () => {
       vi.spyOn(repository, 'findById').mockResolvedValue(sampleEvent as any);
       vi.spyOn(repository, 'update').mockResolvedValue({
         ...sampleEvent,
-        status: EventStatus.PUBLISHED,
+        status: EventStatus.PENDING_APPROVAL,
       } as any);
 
       organizationAccessService.requireApprovedOrganizer.mockResolvedValue({
@@ -218,7 +218,7 @@ describe('EventsService', () => {
       });
 
       const updated = await service.changeStatus(mockActor, sampleEvent.id, {
-        status: EventStatus.PUBLISHED,
+        status: EventStatus.PENDING_APPROVAL,
       });
 
       expect(
@@ -226,7 +226,7 @@ describe('EventsService', () => {
       ).toHaveBeenCalledWith(mockActor.id, sampleEvent.organizationId);
       expect(repository.update).toHaveBeenCalledWith(
         sampleEvent.id,
-        { status: EventStatus.PUBLISHED },
+        expect.objectContaining({ status: EventStatus.PENDING_APPROVAL }),
         expect.anything(),
       );
       expect(transparencyRepo.append).toHaveBeenCalledWith(
@@ -234,13 +234,23 @@ describe('EventsService', () => {
         expect.objectContaining({
           action: 'EVENT_STATUS_CHANGED',
           oldStatus: EventStatus.DRAFT,
-          newStatus: EventStatus.PUBLISHED,
+          newStatus: EventStatus.PENDING_APPROVAL,
         }),
       );
-      expect(updated.status).toBe(EventStatus.PUBLISHED);
+      expect(updated.status).toBe(EventStatus.PENDING_APPROVAL);
     });
 
-    it('rejects publishing if organization is not approved (throws ForbiddenException)', async () => {
+    it('forbids organizer from directly publishing an event without Admin approval', async () => {
+      vi.spyOn(repository, 'findById').mockResolvedValue(sampleEvent as any);
+
+      await expect(
+        service.changeStatus(mockActor, sampleEvent.id, {
+          status: EventStatus.PUBLISHED,
+        }),
+      ).rejects.toThrow(ForbiddenException);
+    });
+
+    it('rejects submitting for approval if organization is not approved (throws ForbiddenException)', async () => {
       vi.spyOn(repository, 'findById').mockResolvedValue(sampleEvent as any);
       organizationAccessService.requireApprovedOrganizer.mockRejectedValue(
         new ForbiddenException(
@@ -250,7 +260,7 @@ describe('EventsService', () => {
 
       await expect(
         service.changeStatus(mockActor, sampleEvent.id, {
-          status: EventStatus.PUBLISHED,
+          status: EventStatus.PENDING_APPROVAL,
         }),
       ).rejects.toThrow(ForbiddenException);
     });

@@ -15,6 +15,22 @@ export const EVENT_DETAIL_INCLUDE = {
       status: true,
     },
   },
+  createdBy: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+      phoneNumber: true,
+      avatarUrl: true,
+    },
+  },
+  reviewedBy: {
+    select: {
+      id: true,
+      email: true,
+      fullName: true,
+    },
+  },
   volunteerRoles: {
     select: {
       id: true,
