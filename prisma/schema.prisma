@@ -25,7 +25,8 @@ model User {
   distributionRecords   DistributionRecord[]
   donations             Donation[]
   receivedDonations     Donation[]             @relation("donations_receivedByIdTousers")
-  createdEvents         Event[]
+  createdEvents         Event[]                @relation("events_createdByIdTousers")
+  reviewedEvents        Event[]                @relation("events_reviewedByIdTousers")
   reviewedEvidence      Evidence[]             @relation("EvidenceReviewer")
   uploadedEvidence      Evidence[]             @relation("EvidenceUploader")
   memberships           OrganizationMember[]
@@ -94,12 +95,17 @@ model Event {
   endDate               DateTime?              @db.Timestamptz(6)
   status                EventStatus            @default(DRAFT)
   category              String?                @db.VarChar(80)
+  imageUrl              String?
+  reviewedById          String?                @db.Uuid
+  reviewedAt            DateTime?              @db.Timestamptz(6)
+  rejectionReason       String?
   createdAt             DateTime               @default(now()) @db.Timestamptz(6)
   updatedAt             DateTime               @default(now()) @db.Timestamptz(6)
   batches               Batch[]
   donationNeeds         DonationNeed[]
   donations             Donation[]
-  createdBy             User                   @relation(fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  createdBy             User                   @relation("events_createdByIdTousers", fields: [createdById], references: [id], onDelete: NoAction, onUpdate: NoAction)
+  reviewedBy            User?                  @relation("events_reviewedByIdTousers", fields: [reviewedById], references: [id], onDelete: NoAction, onUpdate: NoAction)
   organization          Organization           @relation(fields: [organizationId], references: [id], onDelete: NoAction, onUpdate: NoAction)
   inventory             Inventory[]
   logs                  TransparencyLog[]
@@ -465,7 +471,9 @@ enum OrgStatus {
 
 enum EventStatus {
   DRAFT
+  PENDING_APPROVAL
   PUBLISHED
+  REJECTED
   CLOSED
   CANCELLED
 }

@@ -96,9 +96,20 @@ export class EventsService {
       }
     }
 
-    // 5. Tạo Event ở trạng thái DRAFT cùng roles và needs trong 1 transaction
+    // 5. Tạo Event ở trạng thái DRAFT hoặc PENDING_APPROVAL (chờ Admin duyệt) cùng roles và needs trong 1 transaction
+    const initialStatus = dto.submitForApproval
+      ? EventStatus.PENDING_APPROVAL
+      : EventStatus.DRAFT;
+
+    if (initialStatus === EventStatus.PENDING_APPROVAL) {
+      await this.organizationAccessService.requireApprovedOrganizer(
+        actor.id,
+        dto.organizationId,
+      );
+    }
+
     return this.prisma.$transaction(async (tx) => {
-      return this.repository.create(
+      const created = await this.repository.create(
         {
           organization: { connect: { id: dto.organizationId } },
           createdBy: { connect: { id: actor.id } },
@@ -109,8 +120,9 @@ export class EventsService {
           contactPhone: dto.contactPhone?.trim(),
           startDate: start,
           endDate: end,
-          status: EventStatus.DRAFT,
+          status: initialStatus,
           category: dto.category?.trim(),
+          imageUrl: dto.imageUrl?.trim() || null,
           volunteerRoles:
             dto.volunteerRoles && dto.volunteerRoles.length > 0
               ? {
@@ -135,6 +147,25 @@ export class EventsService {
         } as Prisma.EventCreateInput,
         tx,
       );
+
+      if (initialStatus === EventStatus.PENDING_APPROVAL) {
+        await this.transparencyRepo.append(tx, {
+          eventId: created.id,
+          action: 'EVENT_SUBMITTED_FOR_APPROVAL',
+          entityType: TransparencyEntityType.EVENT,
+          entityId: created.id,
+          actorId: actor.id,
+          oldStatus: EventStatus.DRAFT,
+          newStatus: EventStatus.PENDING_APPROVAL,
+          details: {
+            title: created.title,
+            organizationId: dto.organizationId,
+          },
+          isPublic: false,
+        });
+      }
+
+      return created;
     });
   }
 
@@ -151,8 +182,12 @@ export class EventsService {
       }
     } else {
       // Mặc định công khai chỉ tìm sự kiện PUBLISHED (hoặc CLOSED nếu client yêu cầu rõ)
+      const publicAllowedStatuses: EventStatus[] = [
+        EventStatus.PUBLISHED,
+        EventStatus.CLOSED,
+      ];
       where.status =
-        query.status && query.status !== EventStatus.DRAFT
+        query.status && publicAllowedStatuses.includes(query.status)
           ? query.status
           : EventStatus.PUBLISHED;
     }
@@ -480,6 +515,10 @@ export class EventsService {
           startDate: dto.startDate ? new Date(dto.startDate) : undefined,
           endDate: end,
           category: dto.category !== undefined ? dto.category?.trim() : undefined,
+          imageUrl:
+            dto.imageUrl !== undefined
+              ? dto.imageUrl?.trim() || null
+              : undefined,
         } as Prisma.EventUpdateInput,
         tx,
       );
@@ -521,13 +560,25 @@ export class EventsService {
       }
     }
 
-    if (event.status === EventStatus.DRAFT) {
+    if (event.status === EventStatus.DRAFT || event.status === EventStatus.REJECTED) {
       if (
+        dto.status !== EventStatus.PENDING_APPROVAL &&
         dto.status !== EventStatus.PUBLISHED &&
         dto.status !== EventStatus.CANCELLED
       ) {
         throw new BadRequestException(
-          'A draft event can only transition to PUBLISHED or CANCELLED',
+          'A draft or rejected event can only transition to PENDING_APPROVAL, PUBLISHED (admin), or CANCELLED',
+        );
+      }
+    } else if (event.status === EventStatus.PENDING_APPROVAL) {
+      if (
+        dto.status !== EventStatus.PUBLISHED &&
+        dto.status !== EventStatus.REJECTED &&
+        dto.status !== EventStatus.DRAFT &&
+        dto.status !== EventStatus.CANCELLED
+      ) {
+        throw new BadRequestException(
+          'A pending event can only transition to PUBLISHED, REJECTED, DRAFT, or CANCELLED',
         );
       }
     } else if (event.status === EventStatus.PUBLISHED) {
@@ -542,8 +593,8 @@ export class EventsService {
     }
 
     // 2. Phân quyền:
-    // - Platform Admin có quyền kiểm duyệt (Moderation) các chiến dịch
-    // - Organizer chỉ có quyền trên chiến dịch của tổ chức mình
+    // - Platform Admin có quyền phê duyệt / từ chối / kiểm duyệt các chiến dịch
+    // - Organizer KHÔNG ĐƯỢC tự chuyển chiến dịch sang PUBLISHED hoặc REJECTED
     if (actor.systemRole === SystemRole.ADMIN) {
       if (dto.status === EventStatus.PUBLISHED) {
         const org = await this.prisma.organization.findUnique({
@@ -557,6 +608,16 @@ export class EventsService {
       }
     } else {
       if (dto.status === EventStatus.PUBLISHED) {
+        throw new ForbiddenException(
+          'Chiến dịch cần được Quản trị viên (Admin) phê duyệt trước khi công khai',
+        );
+      }
+      if (dto.status === EventStatus.REJECTED) {
+        throw new ForbiddenException(
+          'Chỉ Quản trị viên (Admin) mới có quyền từ chối chiến dịch',
+        );
+      }
+      if (dto.status === EventStatus.PENDING_APPROVAL) {
         await this.organizationAccessService.requireApprovedOrganizer(
           actor.id,
           event.organizationId,
@@ -570,10 +631,26 @@ export class EventsService {
     }
 
     // 3. Cập nhật trạng thái và ghi nhận Transparency Audit Log trong cùng 1 transaction
+    const updatePayload: Prisma.EventUpdateInput = { status: dto.status };
+    if (dto.status === EventStatus.PENDING_APPROVAL) {
+      updatePayload.rejectionReason = null;
+      updatePayload.reviewedAt = null;
+      updatePayload.reviewedBy = { disconnect: true };
+    } else if (
+      actor.systemRole === SystemRole.ADMIN &&
+      (dto.status === EventStatus.PUBLISHED || dto.status === EventStatus.REJECTED)
+    ) {
+      updatePayload.reviewedAt = new Date();
+      updatePayload.reviewedBy = { connect: { id: actor.id } };
+      if (dto.status === EventStatus.PUBLISHED) {
+        updatePayload.rejectionReason = null;
+      }
+    }
+
     return this.prisma.$transaction(async (tx) => {
       const updatedEvent = await this.repository.update(
         id,
-        { status: dto.status },
+        updatePayload,
         tx,
       );
 
@@ -612,8 +689,13 @@ export class EventsService {
       event.organizationId,
     );
 
-    if (event.status !== EventStatus.DRAFT) {
-      throw new BadRequestException('Only DRAFT events may be deleted');
+    if (
+      event.status !== EventStatus.DRAFT &&
+      event.status !== EventStatus.REJECTED
+    ) {
+      throw new BadRequestException(
+        'Only DRAFT or REJECTED events may be deleted',
+      );
     }
 
     const [appCount, donCount, batchCount, tripCount] = await Promise.all([
