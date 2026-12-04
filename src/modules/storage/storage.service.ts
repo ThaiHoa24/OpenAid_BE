@@ -70,7 +70,7 @@ export class StorageService implements FileStorage {
 
     return {
       key,
-      url: `/uploads/${key}`,
+      url: `/api/uploads/${key}`,
       mimeType: file.mimeType.toLowerCase(),
       sizeBytes: file.bytes.length,
     };
@@ -111,7 +111,7 @@ export class StorageService implements FileStorage {
   }
 
   /**
-   * Dọn dẹp các file mồ côi (không được liên kết với Evidence, User avatar hay Donation)
+   * Dọn dẹp các file mồ côi (không được liên kết với Evidence, User avatar, Donation hay Event)
    */
   async cleanupOrphans(
     prisma?: PrismaService,
@@ -124,10 +124,13 @@ export class StorageService implements FileStorage {
 
     let activeKeys: Set<string> | null = null;
     if (prisma) {
-      const [evidences, users, donations] = await Promise.all([
+      const [evidences, users, donations, events] = await Promise.all([
         prisma.evidence.findMany({ select: { imageUrl: true } }),
         prisma.user.findMany({ select: { avatarUrl: true } }),
         prisma.donation.findMany({ select: { photoUrl: true } }),
+        typeof prisma.event?.findMany === 'function'
+          ? prisma.event.findMany({ select: { imageUrl: true } })
+          : Promise.resolve([]),
       ]);
       activeKeys = new Set<string>();
       for (const e of evidences) {
@@ -138,6 +141,9 @@ export class StorageService implements FileStorage {
       }
       for (const d of donations) {
         if (d.photoUrl) activeKeys.add(path.basename(d.photoUrl));
+      }
+      for (const ev of events) {
+        if (ev.imageUrl) activeKeys.add(path.basename(ev.imageUrl));
       }
     }
 

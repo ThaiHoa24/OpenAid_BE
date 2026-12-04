@@ -31,7 +31,7 @@ describe('StorageService (KAN-18 Shared Upload Foundation)', () => {
     createdKeys.push(stored.key);
 
     expect(stored.key).toMatch(/^[a-f0-9]{32}\.jpg$/);
-    expect(stored.url).toBe(`/uploads/${stored.key}`);
+    expect(stored.url).toBe(`/api/uploads/${stored.key}`);
     expect(stored.mimeType).toBe('image/jpeg');
     expect(stored.sizeBytes).toBe(bytes.length);
 
@@ -118,6 +118,7 @@ describe('StorageService (KAN-18 Shared Upload Foundation)', () => {
       evidence: { findMany: vi.fn().mockResolvedValue([]) },
       user: { findMany: vi.fn().mockResolvedValue([]) },
       donation: { findMany: vi.fn().mockResolvedValue([]) },
+      event: { findMany: vi.fn().mockResolvedValue([]) },
     } as any;
 
     const result = await service.cleanupOrphans(mockPrisma, 0); // 0ms threshold
