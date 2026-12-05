@@ -10,8 +10,8 @@ async function bootstrap() {
   const app = await NestFactory.create<NestExpressApplication>(AppModule);
   app.set('trust proxy', 1);
   configureApplication(app);
-  const port = process.env.PORT ?? 3001;
-  await app.listen(port);
+  const port = Number(process.env.PORT ?? 3001);
+  await app.listen(port, '0.0.0.0');
   logger.log(`OpenAid API listening on port ${port} (/api)`);
   if (process.env.NODE_ENV !== 'production') {
     logger.log(`Swagger docs available at /api/docs`);
