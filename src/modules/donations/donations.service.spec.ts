@@ -289,7 +289,7 @@ describe('DonationsService', () => {
       );
 
       await expect(
-        service.getEventDonations(mockOtherUser, sampleEvent.id, {}),
+        service.getEventDonations(mockOtherUser, sampleEvent.id, { skip: 0, take: 20 } as any),
       ).rejects.toThrow(ForbiddenException);
     });
   });

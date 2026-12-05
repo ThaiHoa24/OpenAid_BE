@@ -22,12 +22,6 @@ export class UsersRepository {
     });
   }
 
-  async findByEmail(email: string) {
-    return this.prisma.user.findFirst({
-      where: { email: { equals: email.trim(), mode: 'insensitive' } },
-    });
-  }
-
   async findAll(skip = 0, take = 20) {
     return this.prisma.user.findMany({
       skip,

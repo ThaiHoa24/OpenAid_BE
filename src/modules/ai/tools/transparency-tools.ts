@@ -2,7 +2,7 @@
  * Function Calling Tools - Transparency (Minh bạch & Thống kê)
  */
 
-import { Prisma, TransparencyEntityType } from '@prisma/client';
+import { TransparencyEntityType } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service.js';
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user.js';
 import { OrganizationAccessService } from '../../organizations/organization-access.service.js';
@@ -109,14 +109,13 @@ export class TransparencyTools {
 
   private async getAdminStats(eventId?: string, orgId?: string): Promise<any> {
     const eventWhere = eventId ? { id: eventId } : {};
-    const orgWhere = orgId ? { id: orgId } : {};
 
     const [
       totalUsers, totalOrgs, totalEvents, totalDonations, totalVolunteers,
       totalBatches, totalTrips, totalDistributedQty, totalEvidences,
     ] = await Promise.all([
       this.prisma.user.count(),
-      this.prisma.organization.count(),
+      this.prisma.organization.count({ where: orgId ? { id: orgId } : {} }),
       this.prisma.event.count({ where: eventWhere }),
       this.prisma.donation.aggregate({ where: { ...(eventId ? { eventId } : {}), status: { notIn: ['CANCELLED', 'REJECTED'] } }, _sum: { quantity: true, receivedQuantity: true }, _count: true }),
       this.prisma.volunteerApplication.count({ where: { status: 'APPROVED', ...(eventId ? { eventId } : {}) } }),

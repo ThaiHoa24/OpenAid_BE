@@ -88,6 +88,7 @@ describe('EvidenceService (US-24 & US-25 Field Evidence & Review)', () => {
       tripId: 'trip-1',
       distributionPointId: 'pt-1',
       privacyConfirmed: true,
+      imageUrl: '/api/uploads/test-evidence.jpg',
       caption: 'Đã trao quà',
     });
 
@@ -115,6 +116,7 @@ describe('EvidenceService (US-24 & US-25 Field Evidence & Review)', () => {
         tripId: 'trip-1',
         distributionPointId: 'wrong-point',
         privacyConfirmed: true,
+      imageUrl: '/api/uploads/test-evidence.jpg',
       }),
     ).rejects.toThrow(BadRequestException);
   });
