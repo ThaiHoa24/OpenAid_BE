@@ -41,7 +41,7 @@ describe('InventoryService (US-17 Warehouse Inventory)', () => {
     const res = await service.getOrganizationInventory(
       mockOrganizer,
       'org-1',
-      { eventId: 'ev-1' },
+      { eventId: 'ev-1', skip: 0, take: 20 } as any,
     );
     expect(accessService.requireOrganizer).toHaveBeenCalledWith(
       mockOrganizer.id,
@@ -52,7 +52,7 @@ describe('InventoryService (US-17 Warehouse Inventory)', () => {
   });
 
   it('bypasses organizer check for SystemRole.ADMIN', async () => {
-    await service.getOrganizationInventory(mockAdmin, 'org-1', {});
+    await service.getOrganizationInventory(mockAdmin, 'org-1', { skip: 0, take: 20 } as any);
     expect(accessService.requireOrganizer).not.toHaveBeenCalled();
     expect(repository.findByOrganization).toHaveBeenCalledWith(
       'org-1',

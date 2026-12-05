@@ -51,7 +51,7 @@ export class RegisterDto {
 }
 
 export class SendRegisterOtpDto {
-  @ApiProperty({ example: 'thaihoaa246@gmail.com' })
+  @ApiProperty({ example: 'user@example.com' })
   @IsEmail({}, { message: 'Invalid email format' })
   @MaxLength(255)
   @IsNotEmpty()
@@ -67,7 +67,7 @@ export class VerifyRegisterDto extends RegisterDto {
 }
 
 export class ForgotPasswordDto {
-  @ApiProperty({ example: 'thaihoaa246@gmail.com' })
+  @ApiProperty({ example: 'user@example.com' })
   @IsEmail({}, { message: 'Invalid email format' })
   @MaxLength(255)
   @IsNotEmpty()
@@ -75,7 +75,7 @@ export class ForgotPasswordDto {
 }
 
 export class ResetPasswordDto {
-  @ApiProperty({ example: 'thaihoaa246@gmail.com' })
+  @ApiProperty({ example: 'user@example.com' })
   @IsEmail({}, { message: 'Invalid email format' })
   @MaxLength(255)
   @IsNotEmpty()

@@ -75,11 +75,13 @@ export class EvidenceService {
       }
     }
 
-    const imageUrl =
-      dto.imageUrl ||
-      'https://images.unsplash.com/photo-1488521787991-ed7bbaae773c?w=800&auto=format&fit=crop&q=80';
+    if (!dto.imageUrl?.trim()) {
+      throw new BadRequestException('Vui lòng cung cấp đường dẫn ảnh bằng chứng');
+    }
+
+    const imageUrl = dto.imageUrl.trim();
     const mimeType = dto.mimeType || 'image/jpeg';
-    const sizeBytes = dto.sizeBytes || 204800;
+    const sizeBytes = dto.sizeBytes ?? 0;
 
     return this.prisma.$transaction(async (tx) => {
       const evidence = await tx.evidence.create({

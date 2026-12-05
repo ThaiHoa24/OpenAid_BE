@@ -18,6 +18,7 @@ COPY --from=build /app/dist ./dist
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/prisma.config.ts ./prisma.config.ts
 COPY --from=build /app/package.json ./package.json
+RUN mkdir -p /app/uploads && chown -R node:node /app/uploads
 EXPOSE 3001
 USER node
 CMD ["node", "dist/main.js"]

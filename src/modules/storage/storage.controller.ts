@@ -61,7 +61,11 @@ export class StorageController {
     status: 400,
     description: 'Định dạng tệp không hợp lệ hoặc kích thước vượt quá 5MB',
   })
-  @UseInterceptors(FileInterceptor('file'))
+  @UseInterceptors(
+    FileInterceptor('file', {
+      limits: { fileSize: 5 * 1024 * 1024 },
+    }),
+  )
   async uploadFile(@UploadedFile() file?: UploadedMultipartFile) {
     if (!file) {
       throw new BadRequestException(

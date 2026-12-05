@@ -60,43 +60,6 @@ export class DonationsRepository {
     });
   }
 
-  async findByTrackingId(trackingId: string) {
-    return this.prisma.donation.findUnique({
-      where: { trackingId },
-      include: {
-        event: {
-          include: {
-            organization: true,
-          },
-        },
-        itemType: true,
-        unit: true,
-        batch: {
-          include: {
-            assignments: {
-              include: {
-                trip: {
-                  include: {
-                    points: {
-                      orderBy: { position: 'asc' },
-                      include: {
-                        records: {
-                          include: {
-                            evidence: true,
-                          },
-                        },
-                      },
-                    },
-                  },
-                },
-              },
-            },
-          },
-        },
-      },
-    });
-  }
-
   async findMyDonations(donorId: string, skip = 0, take = 20) {
     const [items, total] = await Promise.all([
       this.prisma.donation.findMany({

@@ -115,29 +115,10 @@ export class NavigationTools {
       feature,
       description: route.description,
       url,
-      fullUrl: `https://openaid.example.com${url}`, // Placeholder domain
+      fullUrl: `${(process.env.FRONTEND_URL ?? 'http://localhost:3000').replace(/\/$/, '')}${url}`,
       requiredParams: route.requiredParams || [],
       providedParams: args.params || {},
     };
-  }
-
-  /**
-   * Lấy nhiều link cùng lúc (dùng cho hướng dẫn quy trình)
-   */
-  getMultipleLinks(features: string[], commonParams?: Record<string, string>): any[] {
-    return features.map(f => this.getFeatureLink({ feature: f, params: commonParams }));
-  }
-
-  /**
-   * Lấy danh sách tất cả tính năng có sẵn
-   */
-  getAllFeatures(): any[] {
-    return Object.entries(this.featureRoutes).map(([key, value]) => ({
-      feature: key,
-      description: value.description,
-      pattern: value.pattern,
-      requiredParams: value.requiredParams || [],
-    }));
   }
 }
 

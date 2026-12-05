@@ -11,6 +11,7 @@
 import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'url';
+import { Logger } from '@nestjs/common';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -31,6 +32,7 @@ export interface KnowledgeSearchResult {
 }
 
 class KnowledgeBase {
+  private readonly logger = new Logger(KnowledgeBase.name);
   private chunks: KnowledgeChunk[] = [];
   private initialized = false;
   private readonly knowledgeDir: string;
@@ -55,7 +57,7 @@ class KnowledgeBase {
     }
 
     this.initialized = true;
-    console.log(`[KnowledgeBase] Initialized with ${this.chunks.length} chunks from ${files.length} files`);
+    this.logger.log(`Initialized with ${this.chunks.length} chunks from ${files.length} files`);
   }
 
   /**
@@ -114,7 +116,7 @@ class KnowledgeBase {
   private extractKeywords(text: string): string[] {
     // Loại bỏ markdown syntax
     const clean = text
-      .replace(/[#*`\[\]()]/g, ' ')
+      .replace(/[#*`[\]()]/g, ' ')
       .replace(/\s+/g, ' ')
       .toLowerCase();
 
@@ -127,7 +129,7 @@ class KnowledgeBase {
     ]);
 
     const words = clean
-      .split(/[\s\.,;:!?()\/\\-]+/)
+      .split(/[\s.,;:!?()/\\-]+/)
       .filter(w => w.length > 2 && !stopWords.has(w))
       .filter(w => !/^\d+$/.test(w)); // Loại bỏ số thuần túy
 
@@ -205,26 +207,6 @@ class KnowledgeBase {
   }
 
   /**
-   * Lấy toàn bộ nội dung file (dùng khi cần context đầy đủ)
-   */
-  getFileContent(fileName: string): string | null {
-    const filePath = path.join(this.knowledgeDir, fileName);
-    if (fs.existsSync(filePath)) {
-      return fs.readFileSync(filePath, 'utf-8');
-    }
-    return null;
-  }
-
-  /**
-   * Lấy danh sách file có sẵn
-   */
-  getAvailableFiles(): string[] {
-    return fs.readdirSync(this.knowledgeDir)
-      .filter(f => f.endsWith('.md'))
-      .map(f => f.replace('.md', ''));
-  }
-
-  /**
    * Build context string từ search results để inject vào system prompt
    */
   buildContextString(results: KnowledgeSearchResult[], maxChars = 3000): string {
@@ -233,7 +215,7 @@ class KnowledgeBase {
     let context = '\n--- THAM KHẢO TỪ KHO KIẾN THỨC OPENAID ---\n';
     let charCount = context.length;
 
-    for (const { chunk, score, matchedKeywords } of results) {
+    for (const { chunk, score } of results) {
       const header = `\n[${chunk.sourceFile}] ${chunk.headingPath.join(' > ') || chunk.title} (relevance: ${(score * 100).toFixed(0)}%)\n`;
       const content = chunk.content.substring(0, 800); // Giới hạn mỗi chunk
 

@@ -8,9 +8,18 @@ import {
 } from './common/interceptors/index.js';
 
 /** Shared HTTP setup for main.ts and smoke tests. */
-export function configureApplication(app: INestApplication, swagger = true) {
+export function configureApplication(
+  app: INestApplication,
+  swagger = process.env.NODE_ENV !== 'production',
+) {
+  const rawOrigins = process.env.FRONTEND_URL ?? 'http://localhost:3000';
+  const origins = rawOrigins
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   app.enableCors({
-    origin: process.env.FRONTEND_URL ?? 'http://localhost:3000',
+    origin: origins.length === 1 ? origins[0] : origins,
     credentials: true,
   });
   app.setGlobalPrefix('api');
@@ -26,9 +35,9 @@ export function configureApplication(app: INestApplication, swagger = true) {
     const config = new DocumentBuilder()
       .setTitle('OpenAid API')
       .setDescription(
-        'Project scaffold. Domain endpoints marked 501 are contracts pending implementation.',
+        'OpenAid Material Donation, Volunteer Coordination, and Transparency API.',
       )
-      .setVersion('0.1.0')
+      .setVersion('1.0.0')
       .addBearerAuth(
         { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
         'JWT-auth',

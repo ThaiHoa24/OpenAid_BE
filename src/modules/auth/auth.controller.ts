@@ -1,4 +1,4 @@
-import { Controller, Post, Body, HttpCode, HttpStatus } from '@nestjs/common';
+import { Controller, Post, Body, HttpCode, HttpStatus, ForbiddenException } from '@nestjs/common';
 import { ApiTags, ApiOperation, ApiResponse } from '@nestjs/swagger';
 import { AuthService } from './auth.service.js';
 import {
@@ -71,6 +71,11 @@ export class AuthController {
     description: 'User successfully registered',
   })
   async register(@Body() dto: RegisterDto) {
+    if (process.env.NODE_ENV === 'production') {
+      throw new ForbiddenException(
+        'Direct registration is disabled in production. Please use email OTP verification.',
+      );
+    }
     return this.authService.register(dto);
   }
 

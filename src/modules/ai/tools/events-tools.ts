@@ -93,12 +93,6 @@ export class EventsTools {
       if (args.to) where.startDate.lte = new Date(args.to);
     }
 
-    // Organization filter (only for Organizer/Admin)
-    if (args.skip === undefined && args.take === undefined && actor && actor.systemRole !== 'ADMIN') {
-      // Nếu là Organizer, chỉ xem Event của org mình (mặc định)
-      // TODO: Cần lấy organizationId từ memberships
-    }
-
     const skip = args.skip ?? 0;
     const take = Math.min(args.take ?? 10, 20);
 
@@ -151,7 +145,7 @@ export class EventsTools {
     ]);
 
     const now = new Date();
-    const mapped = events.map((ev, index) => {
+    const mapped = events.map((ev) => {
       const needs = ev.donationNeeds.map((n) => {
         const target = Number(n.targetQuantity);
         const received = n.donations.reduce((sum, d) => sum + Number(d.receivedQuantity), 0);
@@ -344,7 +338,7 @@ export class EventsTools {
   /**
    * Lấy trạng thái nhanh của chiến dịch (dùng cho follow-up questions)
    */
-  async getEventStatus(args: GetEventStatusArgs, actor: AuthenticatedUser | null): Promise<any> {
+  async getEventStatus(args: GetEventStatusArgs, _actor: AuthenticatedUser | null): Promise<any> {
     const event = await this.prisma.event.findUnique({
       where: { id: args.eventId },
       select: {

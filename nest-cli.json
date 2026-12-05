@@ -5,7 +5,7 @@
   "compilerOptions": {
     "deleteOutDir": true,
     "assets": [
-      { "include": "modules/ai/knowledge/*.md", "outDir": "dist/modules/ai/knowledge" }
+      { "include": "modules/ai/knowledge/*.md", "outDir": "dist" }
     ]
   }
 }

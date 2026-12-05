@@ -67,7 +67,6 @@ export class BatchTools {
       include: { actor: { select: { fullName: true, systemRole: true } } },
     });
 
-    const totalDonated = batch.donations.reduce((s: number, d: any) => s + Number(d.quantity), 0);
     const distributedQty = Number(batch.quantity) - Number(batch.returnedQuantity) - Number(batch.lostQuantity);
 
     return {

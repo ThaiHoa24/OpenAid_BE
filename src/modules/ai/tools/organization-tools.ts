@@ -2,7 +2,7 @@
  * Function Calling Tools - Organizations (Tổ chức)
  */
 
-import { Prisma, OrgStatus, OrganizationRole } from '@prisma/client';
+import { Prisma, OrganizationRole } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service.js';
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user.js';
 import { OrganizationAccessService } from '../../organizations/organization-access.service.js';

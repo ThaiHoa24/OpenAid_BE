@@ -104,7 +104,7 @@ export class MailService {
     const from =
       this.configService.get<string>('mail.from') ||
       process.env.MAIL_FROM ||
-      'OpenAid Platform <thaihoaa246@gmail.com>';
+      'OpenAid Platform <noreply@openaid.org>';
 
     try {
       await this.transporter!.sendMail({

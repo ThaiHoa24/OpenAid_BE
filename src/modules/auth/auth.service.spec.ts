@@ -4,6 +4,7 @@ import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
 import { AuthService } from './auth.service.js';
 import type { PrismaService } from '../../database/prisma.service.js';
+import type { MailService } from '../mail/mail.service.js';
 
 describe('Registration and PostgreSQL email uniqueness', () => {
   const database = {
@@ -24,6 +25,7 @@ describe('Registration and PostgreSQL email uniqueness', () => {
     service = new AuthService(
       database as unknown as PrismaService,
       jwt as unknown as JwtService,
+      { sendOtpEmail: vi.fn() } as unknown as MailService,
     );
   });
 
