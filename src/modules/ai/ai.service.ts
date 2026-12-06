@@ -95,37 +95,6 @@ function makeConversationTitle(input: string): string {
 
 const ACCENT_VARIANTS: Array<'forest' | 'amber' | 'mint'> = ['forest', 'amber', 'mint'];
 
-const CATEGORY_FALLBACK_IMAGES: Record<string, string> = {
-  disaster_relief:
-    'https://images.unsplash.com/photo-1547683905-f686c993aae5?w=800&auto=format&fit=crop&q=80',
-  medical_aid:
-    'https://images.unsplash.com/photo-1584515933487-779824d29309?w=800&auto=format&fit=crop&q=80',
-  education:
-    'https://images.unsplash.com/photo-1503676260728-1c00da094a0b?w=800&auto=format&fit=crop&q=80',
-  food_supply:
-    'https://images.unsplash.com/photo-1593113598332-cd288d649433?w=800&auto=format&fit=crop&q=80',
-  default:
-    'https://images.unsplash.com/photo-1469571486292-0ba58a3f068b?w=800&auto=format&fit=crop&q=80',
-};
-
-function resolveFallbackCampaignImage(category?: string | null): string {
-  if (!category) return CATEGORY_FALLBACK_IMAGES.default;
-  const key = category.toLowerCase();
-  if (key.includes('medical') || key.includes('y tế') || key.includes('sức khỏe')) {
-    return CATEGORY_FALLBACK_IMAGES.medical_aid;
-  }
-  if (key.includes('edu') || key.includes('giáo dục') || key.includes('trẻ em')) {
-    return CATEGORY_FALLBACK_IMAGES.education;
-  }
-  if (key.includes('food') || key.includes('lương thực') || key.includes('nhu yếu')) {
-    return CATEGORY_FALLBACK_IMAGES.food_supply;
-  }
-  if (key.includes('disaster') || key.includes('lũ') || key.includes('bão') || key.includes('thiên tai')) {
-    return CATEGORY_FALLBACK_IMAGES.disaster_relief;
-  }
-  return CATEGORY_FALLBACK_IMAGES.default;
-}
-
 // ============================================
 // AI Service
 // ============================================
@@ -842,6 +811,7 @@ export class AiService {
         description: true,
         location: true,
         category: true,
+        imageUrl: true,
         startDate: true,
         endDate: true,
         status: true,
@@ -868,24 +838,6 @@ export class AiService {
               },
             },
           },
-        },
-        trips: {
-          take: 3,
-          orderBy: { createdAt: 'desc' },
-          select: {
-            evidence: {
-              where: { reviewStatus: 'APPROVED' },
-              take: 1,
-              orderBy: { uploadedAt: 'desc' },
-              select: { imageUrl: true },
-            },
-          },
-        },
-        donations: {
-          where: { photoUrl: { not: null } },
-          take: 1,
-          orderBy: { createdAt: 'desc' },
-          select: { photoUrl: true },
         },
       },
     });
@@ -924,9 +876,7 @@ export class AiService {
         ? `${formatDateVi(ev.startDate)} - ${formatDateVi(ev.endDate)}`
         : `Từ ${formatDateVi(ev.startDate)}`;
 
-      const evidenceImg = ev.trips.flatMap((t) => t.evidence).find((img) => Boolean(img.imageUrl))?.imageUrl;
-      const donationImg = ev.donations[0]?.photoUrl ?? undefined;
-      const imageUrl = evidenceImg || donationImg || resolveFallbackCampaignImage(ev.category);
+      const imageUrl = ev.imageUrl?.trim() || undefined;
 
       const volunteerRoles = ev.volunteerRoles.map((r) => ({
         name: r.name,
