@@ -10,6 +10,18 @@ import {
   MaxLength,
   ValidateNested,
 } from 'class-validator';
+import { PaginationDto } from '../../../common/dto/pagination.dto.js';
+
+export class ListConversationsDto extends PaginationDto {
+  @ApiPropertyOptional({
+    description: 'Tìm theo tiêu đề hoặc nội dung tin nhắn',
+    maxLength: 200,
+  })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  q?: string;
+}
 
 export class ChatHistoryItemDto {
   @ApiProperty({ enum: ['user', 'model'] })

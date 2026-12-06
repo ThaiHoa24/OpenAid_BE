@@ -124,6 +124,13 @@ describe('Backend foundation smoke tests (no database writes)', () => {
     expect(response.status).toBe(200);
     expect(database.user.findUnique).toHaveBeenCalledWith({
       where: { id: user.id },
+      select: {
+        id: true,
+        email: true,
+        systemRole: true,
+        fullName: true,
+        isActive: true,
+      },
     });
   });
 

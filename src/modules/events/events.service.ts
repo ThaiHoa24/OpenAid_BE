@@ -237,6 +237,13 @@ export class EventsService {
     return this.enrichEvents(events);
   }
 
+  async getHomeEvents() {
+    const events = await this.repository.findHomeEvents(20);
+    return events
+      .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
+      .map(({ createdAt: _createdAt, ...event }) => event);
+  }
+
   /**
    * US-10: Xem chi tiết Chiến dịch
    */

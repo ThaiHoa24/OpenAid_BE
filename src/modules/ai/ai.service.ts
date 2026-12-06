@@ -45,6 +45,7 @@ import {
 } from './tools/index.js';
 import type {
   ChatHistoryItemDto,
+  ListConversationsDto,
   SendConversationMessageDto,
 } from './dto/chat.dto.js';
 
@@ -94,6 +95,11 @@ function makeConversationTitle(input: string): string {
 }
 
 const ACCENT_VARIANTS: Array<'forest' | 'amber' | 'mint'> = ['forest', 'amber', 'mint'];
+const CONVERSATION_SUMMARY_SELECT = {
+  id: true,
+  title: true,
+  updatedAt: true,
+} satisfies Prisma.ChatConversationSelect;
 
 // ============================================
 // AI Service
@@ -665,13 +671,55 @@ export class AiService {
     return this.generateReply(message, history, context);
   }
 
-  async listConversations(userId: string) {
-    const conversations = await this.prisma.chatConversation.findMany({
-      where: { userId },
-      orderBy: { updatedAt: 'desc' },
-      include: { messages: { orderBy: { createdAt: 'asc' } } },
+  async listConversations(
+    userId: string,
+    { skip = 0, take = 20, q }: ListConversationsDto,
+  ) {
+    const where: Prisma.ChatConversationWhereInput = { userId };
+    const term = q?.trim();
+    if (term) {
+      const contains = term.replace(/[\\%_]/g, '\\$&');
+      const match = { contains, mode: 'insensitive' } as const;
+      where.OR = [{ title: match }, { messages: { some: { content: match } } }];
+    }
+
+    const rows = await this.prisma.chatConversation.findMany({
+      where,
+      orderBy: [{ updatedAt: 'desc' }, { id: 'desc' }],
+      skip,
+      take: take + 1,
+      select: CONVERSATION_SUMMARY_SELECT,
     });
-    return conversations.map((conv) => this.serializeConversation(conv));
+    const hasMore = rows.length > take;
+    return {
+      items: rows.slice(0, take),
+      hasMore,
+      nextSkip: hasMore ? skip + take : null,
+    };
+  }
+
+  async getConversation(userId: string, conversationId: string) {
+    const conversation = await this.prisma.chatConversation.findUnique({
+      where: { id: conversationId, userId },
+      select: CONVERSATION_SUMMARY_SELECT,
+    });
+    if (!conversation) {
+      throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
+    }
+
+    const messages = await this.prisma.chatMessage.findMany({
+      where: { conversationId },
+      orderBy: { createdAt: 'asc' },
+      select: {
+        id: true,
+        role: true,
+        content: true,
+        campaigns: true,
+        feedback: true,
+        createdAt: true,
+      },
+    });
+    return { ...conversation, messages: messages.map((m) => this.serializeMessage(m)) };
   }
 
   async sendUserMessage(userId: string, dto: SendConversationMessageDto) {
@@ -690,7 +738,6 @@ export class AiService {
     };
 
     let conversationId = dto.conversationId;
-    let conversationTitle = makeConversationTitle(dto.message);
     let history: ChatHistoryItemDto[] = [];
 
     if (conversationId) {
@@ -699,14 +746,17 @@ export class AiService {
         include: { messages: { orderBy: { createdAt: 'asc' }, take: 20 } },
       });
       if (!existing) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-      conversationTitle = existing.title;
       history = existing.messages.slice(-10).map(m => ({ role: m.role === 'USER' ? 'user' : 'model', text: m.content }));
     } else {
-      const created = await this.prisma.chatConversation.create({ data: { userId, title: conversationTitle } });
+      const created = await this.prisma.chatConversation.create({
+        data: { userId, title: makeConversationTitle(dto.message) },
+      });
       conversationId = created.id;
     }
 
-    await this.prisma.chatMessage.create({ data: { conversationId, role: 'USER', content: dto.message.trim() } });
+    const userMessage = await this.prisma.chatMessage.create({
+      data: { conversationId, role: 'USER', content: dto.message.trim() },
+    });
 
     const aiResult = await this.generateReply(dto.message.trim(), history, context);
 
@@ -719,11 +769,15 @@ export class AiService {
       },
     });
 
-    await this.prisma.chatConversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
+    const conversation = await this.prisma.chatConversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+      select: CONVERSATION_SUMMARY_SELECT,
+    });
 
     return {
-      conversation: { id: conversationId, title: conversationTitle, updatedAt: new Date().toISOString() },
-      userMessage: this.serializeMessage({ id: '', role: 'USER', content: dto.message.trim(), campaigns: null, feedback: null, createdAt: new Date() }),
+      conversation,
+      userMessage: this.serializeMessage(userMessage),
       assistantMessage: this.serializeMessage({ ...assistantMessage, role: 'ASSISTANT' }),
       usedTools: aiResult.usedTools,
     };
@@ -785,8 +839,12 @@ export class AiService {
       savedAssistant = await this.prisma.chatMessage.create({ data: { conversationId, role: 'ASSISTANT', content: aiResult.reply, campaigns: aiResult.campaigns.length > 0 ? (aiResult.campaigns as unknown as Prisma.InputJsonValue) : Prisma.JsonNull } });
     }
 
-    await this.prisma.chatConversation.update({ where: { id: conversationId }, data: { updatedAt: new Date() } });
-    return { assistantMessage: this.serializeMessage({ ...savedAssistant, role: 'ASSISTANT' }) };
+    const updated = await this.prisma.chatConversation.update({
+      where: { id: conversationId },
+      data: { updatedAt: new Date() },
+      select: CONVERSATION_SUMMARY_SELECT,
+    });
+    return { conversation: updated, assistantMessage: this.serializeMessage(savedAssistant) };
   }
 
   // ============================================
@@ -923,7 +981,4 @@ export class AiService {
     return { id: m.id, role: m.role === 'USER' ? 'user' : 'assistant', content: m.content, createdAt: m.createdAt.toISOString(), feedback: m.feedback === 'LIKE' ? 'like' : m.feedback === 'DISLIKE' ? 'dislike' : null, campaigns: campaigns?.length ? campaigns : undefined };
   }
 
-  private serializeConversation(conv: { id: string; title: string; updatedAt: Date; messages: Array<{ id: string; role: string; content: string; campaigns: Prisma.JsonValue | null; feedback: string | null; createdAt: Date }> }) {
-    return { id: conv.id, title: conv.title, updatedAt: conv.updatedAt.toISOString(), messages: conv.messages.map(m => this.serializeMessage(m)) };
-  }
 }

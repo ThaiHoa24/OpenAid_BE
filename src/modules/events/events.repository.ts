@@ -1,6 +1,7 @@
 import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service.js';
+import { EventStatus } from '../../common/enums/index.js';
 
 export const EVENT_DETAIL_INCLUDE = {
   organization: {
@@ -85,6 +86,25 @@ export const EVENT_DETAIL_INCLUDE = {
 @Injectable()
 export class EventsRepository {
   constructor(protected readonly prisma: PrismaService) {}
+
+  findHomeEvents(take: number) {
+    return this.prisma.event.findMany({
+      where: { status: EventStatus.PUBLISHED },
+      orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+      take,
+      select: {
+        id: true,
+        title: true,
+        description: true,
+        location: true,
+        startDate: true,
+        endDate: true,
+        category: true,
+        imageUrl: true,
+        createdAt: true,
+      },
+    });
+  }
 
   async findById(id: string, tx?: Prisma.TransactionClient) {
     const client = tx ?? this.prisma;
