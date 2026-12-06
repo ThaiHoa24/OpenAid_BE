@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Test } from '@nestjs/testing';
 import type { INestApplication } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
@@ -7,7 +7,8 @@ import * as bcrypt from 'bcrypt';
 import { AppModule } from '../dist/app.module.js';
 import { configureApplication } from '../dist/bootstrap.js';
 import { PrismaService } from '../dist/database/prisma.service.js';
-import { SystemRole, OrganizationRole, OrgStatus } from '@prisma/client';
+import { MailService } from '../dist/modules/mail/mail.service.js';
+import { SystemRole, OrganizationRole, OrgStatus, type OtpVerification } from '@prisma/client';
 
 describe('Authentication & RBAC E2E Integration Tests', () => {
   let app: INestApplication;
@@ -17,8 +18,36 @@ describe('Authentication & RBAC E2E Integration Tests', () => {
   const usersStore: any[] = [];
   const orgsStore: any[] = [];
   const membersStore: any[] = [];
+  type StoredOtp = Pick<OtpVerification, 'email' | 'type' | 'code' | 'expiresAt' | 'isUsed'>;
+  let otpStore: StoredOtp[] = [];
+  const sendRegisterOtp = vi.fn<(email: string, otp: string) => Promise<void>>();
 
   const mockPrisma = {
+    otpVerification: {
+      create: async ({ data }: { data: Omit<StoredOtp, 'isUsed'> }) => {
+        const record = { ...data, isUsed: false };
+        otpStore.push(record);
+        return record;
+      },
+      updateMany: async ({ where, data }: {
+        where: Pick<StoredOtp, 'email' | 'type' | 'isUsed'> & {
+          code?: string;
+          expiresAt?: { gt: Date };
+        };
+        data: Pick<StoredOtp, 'isUsed'>;
+      }) => {
+        const matches = otpStore.filter(
+          (record) =>
+            record.email === where.email &&
+            record.type === where.type &&
+            record.isUsed === where.isUsed &&
+            (where.code === undefined || record.code === where.code) &&
+            (where.expiresAt === undefined || record.expiresAt > where.expiresAt.gt),
+        );
+        matches.forEach((record) => Object.assign(record, data));
+        return { count: matches.length };
+      },
+    },
     user: {
       findFirst: async ({ where }: any) => {
         if (where?.email?.equals) {
@@ -160,7 +189,13 @@ describe('Authentication & RBAC E2E Integration Tests', () => {
 
     $transaction: async (arg: any) => {
       if (typeof arg === 'function') {
-        return arg(mockPrisma);
+        const originalOtps = structuredClone(otpStore);
+        try {
+          return await arg(mockPrisma);
+        } catch (error) {
+          otpStore = originalOtps;
+          throw error;
+        }
       }
       return Promise.all(arg);
     },
@@ -181,6 +216,8 @@ describe('Authentication & RBAC E2E Integration Tests', () => {
     const fixture = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(PrismaService)
       .useValue(mockPrisma)
+      .overrideProvider(MailService)
+      .useValue({ sendRegisterOtp })
       .compile();
 
     app = fixture.createNestApplication();
@@ -216,6 +253,60 @@ describe('Authentication & RBAC E2E Integration Tests', () => {
   // 1. AUTHENTICATION FLOW
   // =========================================================================
   describe('Authentication (Register, Login, JWT, Hash Password)', () => {
+    it('sends a registration OTP, creates the account after verification and accepts login', async () => {
+      const email = 'otp-user@openaid.test';
+      const password = 'Password123!';
+      const registration = { email, fullName: 'OTP User', password };
+
+      await request(app.getHttpServer())
+        .post('/api/auth/send-register-otp')
+        .send({ email: email.toUpperCase() })
+        .expect(200);
+      expect(usersStore.some((user) => user.email === email)).toBe(false);
+
+      const record = otpStore.find((otp) => otp.email === email)!;
+      expect(record.code).toMatch(/^\d{6}$/);
+      expect(sendRegisterOtp).toHaveBeenCalledWith(email, record.code);
+
+      const verify = (otp: string) =>
+        request(app.getHttpServer())
+          .post('/api/auth/verify-register')
+          .send({ ...registration, otp });
+
+      await verify(record.code === '000000' ? '111111' : '000000').expect(400);
+      const expiresAt = record.expiresAt;
+      otpStore.find((otp) => otp.email === email)!.expiresAt = new Date(0);
+      await verify(record.code).expect(400);
+      otpStore.find((otp) => otp.email === email)!.expiresAt = expiresAt;
+      expect(usersStore.some((user) => user.email === email)).toBe(false);
+
+      const createUser = vi.spyOn(mockPrisma.user, 'create');
+      createUser.mockRejectedValueOnce(new Error('Write failed'));
+      try {
+        await verify(record.code).expect(500);
+      } finally {
+        createUser.mockRestore();
+      }
+      expect(otpStore.find((otp) => otp.email === email)?.isUsed).toBe(false);
+
+      const verified = await verify(record.code).expect(201);
+      expect(verified.body.data.user.email).toBe(email);
+      expect(otpStore.find((otp) => otp.email === email)?.isUsed).toBe(true);
+      await verify(record.code).expect(400);
+
+      await request(app.getHttpServer())
+        .post('/api/auth/send-register-otp')
+        .send({ email })
+        .expect(400);
+      expect(sendRegisterOtp.mock.calls.filter(([recipient]) => recipient === email)).toHaveLength(1);
+
+      const loggedIn = await request(app.getHttpServer())
+        .post('/api/auth/login')
+        .send({ email, password })
+        .expect(200);
+      expect(loggedIn.body.data.user.id).toBe(verified.body.data.user.id);
+    });
+
     it('registers a new user successfully and returns JWT token and hashed password verification', async () => {
       const response = await request(app.getHttpServer())
         .post('/api/auth/register')
