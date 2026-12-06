@@ -140,6 +140,13 @@ export class EventsController {
   }
 
   @Public()
+  @Get('home')
+  @ApiOperation({ summary: 'List published event summaries for the homepage' })
+  getHomeEvents() {
+    return this.service.getHomeEvents();
+  }
+
+  @Public()
   @Get(':id')
   @ApiOperation({ summary: 'Public discovery: get event details by ID' })
   @ApiResponse({ status: 200, description: 'Event details' })

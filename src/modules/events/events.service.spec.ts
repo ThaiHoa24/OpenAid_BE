@@ -47,6 +47,7 @@ describe('EventsService', () => {
   beforeEach(() => {
     repository = {
       findById: vi.fn(),
+      findHomeEvents: vi.fn(),
       findMany: vi.fn(),
       count: vi.fn(),
       create: vi.fn(),
@@ -280,6 +281,41 @@ describe('EventsService', () => {
   });
 
   describe('US-10: getAllEvents & getEventById', () => {
+    it('selects only published homepage fields and preserves newest-first display', async () => {
+      const event = {
+        id: 'home-event',
+        title: 'Help needed',
+        description: null,
+        location: 'Da Nang',
+        startDate: new Date('2026-11-10'),
+        endDate: null,
+        category: null,
+        imageUrl: null,
+      };
+      const findMany = vi.fn().mockResolvedValue([
+        { ...event, createdAt: new Date('2026-11-01') },
+        { ...event, id: 'newer-event', createdAt: new Date('2026-11-02') },
+      ]);
+      const homeRepository = new EventsRepository({ event: { findMany } } as any);
+      vi.spyOn(repository, 'findHomeEvents').mockImplementation((take) =>
+        homeRepository.findHomeEvents(take),
+      );
+
+      await expect(service.getHomeEvents()).resolves.toEqual([
+        { ...event, id: 'newer-event' },
+        event,
+      ]);
+      expect(findMany).toHaveBeenCalledWith({
+        where: { status: EventStatus.PUBLISHED },
+        orderBy: [{ startDate: 'asc' }, { id: 'asc' }],
+        take: 20,
+        select: {
+          id: true, title: true, description: true, location: true,
+          startDate: true, endDate: true, category: true, imageUrl: true, createdAt: true,
+        },
+      });
+    });
+
     it('discovers published events with filters', async () => {
       vi.spyOn(repository, 'findMany').mockResolvedValue([sampleEvent] as any);
 

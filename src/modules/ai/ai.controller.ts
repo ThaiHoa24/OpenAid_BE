@@ -7,12 +7,14 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
 } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Public } from '../../common/decorators/index.js';
 import { AiService } from './ai.service.js';
 import {
   GuestChatRequestDto,
+  ListConversationsDto,
   RegenerateMessageDto,
   RenameConversationDto,
   SendConversationMessageDto,
@@ -38,8 +40,21 @@ export class AiController {
   @ApiOperation({
     summary: 'Lấy danh sách lịch sử hội thoại của tài khoản đang đăng nhập',
   })
-  async listConversations(@CurrentUser('id') userId: string) {
-    return this.aiService.listConversations(userId);
+  async listConversations(
+    @CurrentUser('id') userId: string,
+    @Query() query: ListConversationsDto,
+  ) {
+    return this.aiService.listConversations(userId, query);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @Get('conversations/:id')
+  @ApiOperation({ summary: 'Lấy tin nhắn của một cuộc hội thoại' })
+  async getConversation(
+    @CurrentUser('id') userId: string,
+    @Param('id', ParseUUIDPipe) id: string,
+  ) {
+    return this.aiService.getConversation(userId, id);
   }
 
   @ApiBearerAuth('JWT-auth')
