@@ -70,7 +70,7 @@ Hệ thống tuân thủ mô hình **RBAC 2 tầng** (áp dụng đồng bộ ch
 | Database / ORM | PostgreSQL, Prisma 6 (`@prisma/client`) |
 | AI / LLM | Google Gemini Developer API (`@google/genai`, `vertexai: false`, `gemini-3.5-flash-lite`) |
 | Xác thực & Bảo mật | Passport JWT, `bcrypt`, `JwtAuthGuard`, `RolesGuard`, `OrganizationAccessService` |
-| Email / OTP | Nodemailer (SMTP) |
+| Email / OTP | Nodemailer với SMTP hoặc Gmail API qua HTTPS |
 | File Storage | Multer, Local disk storage (`uploads/`, `JPEG`/`PNG`/`WebP`, max 5MB) |
 | Validation / Docs | `class-validator`, `class-transformer`, `@nestjs/swagger` |
 | Kiểm thử | Vitest 4, Supertest 7 |
@@ -135,9 +135,29 @@ cp .env.example .env
 | `JWT_SECRET` | — | Khóa bí mật ký và xác thực JWT |
 | `JWT_EXPIRES_IN` | `7d` | Thời hạn Access Token |
 | `FRONTEND_URL` | `http://localhost:3000` | Origin Frontend được phép CORS |
-| `MAIL_HOST`, `MAIL_PORT`, `MAIL_USER`, `MAIL_PASS`, `MAIL_FROM` | `smtp.gmail.com`, `587` | Cấu hình SMTP gửi OTP qua email |
+| `MAIL_PROVIDER` | `smtp` | Chọn `gmail-api` để gửi OTP qua HTTPS |
+| `MAIL_USER`, `MAIL_FROM` | — | Địa chỉ gửi và tên hiển thị tùy chọn. Với `gmail-api`, `MAIL_USER` là tài khoản Gmail đã cấp quyền. Nếu có `MAIL_FROM`, dùng địa chỉ của tài khoản đó hoặc bí danh gửi đã xác minh. |
+| `MAIL_HOST`, `MAIL_PORT`, `MAIL_PASS` | `smtp.gmail.com`, `587`, — | Cấu hình gửi qua SMTP |
+| `GMAIL_CLIENT_ID`, `GMAIL_CLIENT_SECRET`, `GMAIL_REFRESH_TOKEN` | — | Thông tin OAuth của ứng dụng gửi Gmail API |
 | `GEMINI_API_KEY` | — | API Key từ Google AI Studio (hỗ trợ cả dạng `AQ.` và `AIza...`) |
 | `GEMINI_MODEL` | `gemini-3.5-flash-lite` | Model Gemini Flash sử dụng cho Gemini Developer API |
+
+#### Gửi OTP bằng Gmail API
+
+1. Bật Gmail API trong dự án Google Cloud của OAuth client. Cấp quyền `https://www.googleapis.com/auth/gmail.send` ở chế độ offline bằng tài khoản gửi để lấy refresh token. Nếu dùng OAuth Playground, chọn **Use your own OAuth credentials** và đăng ký địa chỉ Playground làm redirect URI của OAuth client. [Hướng dẫn cấp quyền Gmail API](https://developers.google.com/workspace/gmail/api/auth/web-server) · [OAuth Playground](https://developers.google.com/oauthplayground)
+2. Đặt các biến sau trong `.env` của backend khi chạy cục bộ hoặc trong biến môi trường của dịch vụ backend khi triển khai. Khi chạy Compose, đặt các biến trong file môi trường mà Compose đọc.
+
+   ```dotenv
+   MAIL_PROVIDER=gmail-api
+   MAIL_USER=your-email@gmail.com
+   GMAIL_CLIENT_ID=<oauth-client-id>
+   GMAIL_CLIENT_SECRET=<oauth-client-secret>
+   GMAIL_REFRESH_TOKEN=<refresh-token>
+   ```
+
+3. Khởi động lại backend và yêu cầu mã OTP từ trang đăng ký hoặc quên mật khẩu. Backend cần kết nối HTTPS ra ngoài tới `oauth2.googleapis.com` và `gmail.googleapis.com` qua cổng `443`. [Phương thức Gmail API gửi thư](https://developers.google.com/workspace/gmail/api/reference/rest/v1/users.messages/send)
+
+Google cấp refresh token có thời hạn 7 ngày nếu OAuth app dùng đối tượng **External** và đang ở trạng thái **Testing**. [Thời hạn refresh token của Google](https://developers.google.com/identity/protocols/oauth2#expiration)
 
 ### 3. Cài đặt, Migration & Seed dữ liệu mẫu
 

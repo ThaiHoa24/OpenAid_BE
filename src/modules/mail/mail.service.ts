@@ -1,24 +1,47 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import * as nodemailer from 'nodemailer';
+import { MailProvider } from '../../config/configuration.js';
+import {
+  GmailApiTransport,
+  type GmailCredentials,
+} from './gmail-api.transport.js';
 
 @Injectable()
 export class MailService {
   private readonly logger = new Logger(MailService.name);
-  private transporter: nodemailer.Transporter | null = null;
+  private readonly transporter: nodemailer.Transporter | GmailApiTransport;
+  private readonly from: string;
 
-  constructor(private readonly configService: ConfigService) {
-    this.initTransporter();
-  }
+  constructor(configService: ConfigService) {
+    const provider = configService.get<MailProvider>('mail.provider');
+    const user =
+      configService.get<string>('mail.user') || process.env.MAIL_USER || '';
+    const from = configService.get<string>('mail.from') || process.env.MAIL_FROM;
 
-  private initTransporter() {
-    const host = this.configService.get<string>('mail.host') || process.env.MAIL_HOST || 'smtp.gmail.com';
-    const port = Number(this.configService.get<number>('mail.port') || process.env.MAIL_PORT || 587);
-    const user = this.configService.get<string>('mail.user') || process.env.MAIL_USER || '';
-    const pass = this.configService.get<string>('mail.pass') || process.env.MAIL_PASS || '';
+    if (provider === MailProvider.GmailApi) {
+      this.transporter = new GmailApiTransport(
+        configService.getOrThrow<GmailCredentials>('mail.gmail'),
+      );
+      this.from = from || `OpenAid Platform <${user}>`;
+      return;
+    }
+
+    const host =
+      configService.get<string>('mail.host') ||
+      process.env.MAIL_HOST ||
+      'smtp.gmail.com';
+    const port = Number(
+      configService.get<number>('mail.port') || process.env.MAIL_PORT || 587,
+    );
+    const pass =
+      configService.get<string>('mail.pass') || process.env.MAIL_PASS || '';
+    this.from = from || 'OpenAid Platform <noreply@openaid.org>';
 
     if (!user || !pass) {
-      this.logger.warn('Email credentials (MAIL_USER / MAIL_PASS) are not fully configured. Email sending may fail.');
+      this.logger.warn(
+        'Email credentials (MAIL_USER / MAIL_PASS) are not fully configured. Email sending may fail.',
+      );
     }
 
     this.transporter = nodemailer.createTransport({
@@ -97,18 +120,9 @@ export class MailService {
   }
 
   private async sendMail(to: string, subject: string, html: string): Promise<void> {
-    if (!this.transporter) {
-      this.initTransporter();
-    }
-
-    const from =
-      this.configService.get<string>('mail.from') ||
-      process.env.MAIL_FROM ||
-      'OpenAid Platform <noreply@openaid.org>';
-
     try {
-      await this.transporter!.sendMail({
-        from,
+      await this.transporter.sendMail({
+        from: this.from,
         to,
         subject,
         html,

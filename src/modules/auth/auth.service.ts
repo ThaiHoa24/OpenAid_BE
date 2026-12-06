@@ -68,29 +68,24 @@ export class AuthService {
   async verifyRegister(dto: VerifyRegisterDto) {
     const email = dto.email.trim().toLowerCase();
 
-    const otpRecord = await this.prisma.otpVerification.findFirst({
-      where: {
-        email,
-        code: dto.otp.trim(),
-        type: 'REGISTER',
-        isUsed: false,
-        expiresAt: { gt: new Date() },
-      },
-      orderBy: { createdAt: 'desc' },
+    return this.prisma.$transaction(async (transaction) => {
+      const claimed = await transaction.otpVerification.updateMany({
+        where: {
+          email,
+          code: dto.otp.trim(),
+          type: 'REGISTER',
+          isUsed: false,
+          expiresAt: { gt: new Date() },
+        },
+        data: { isUsed: true },
+      });
+
+      if (claimed.count === 0) {
+        throw new BadRequestException('Mã OTP không chính xác hoặc đã hết hạn.');
+      }
+
+      return this.createAccount(dto, email, transaction);
     });
-
-    if (!otpRecord) {
-      throw new BadRequestException('Mã OTP không chính xác hoặc đã hết hạn.');
-    }
-
-    // Mark OTP as used
-    await this.prisma.otpVerification.update({
-      where: { id: otpRecord.id },
-      data: { isUsed: true },
-    });
-
-    // Complete registration
-    return this.register(dto);
   }
 
   async sendForgotPasswordOtp(dto: ForgotPasswordDto) {
@@ -176,7 +171,15 @@ export class AuthService {
 
   async register(dto: RegisterDto) {
     const email = dto.email.trim().toLowerCase();
-    const existing = await this.prisma.user.findFirst({
+    return this.createAccount(dto, email, this.prisma);
+  }
+
+  private async createAccount(
+    dto: RegisterDto,
+    email: string,
+    database: Prisma.TransactionClient,
+  ) {
+    const existing = await database.user.findFirst({
       where: { email: { equals: email, mode: 'insensitive' } },
     });
 
@@ -186,7 +189,7 @@ export class AuthService {
 
     const passwordHash = await bcrypt.hash(dto.password, 10);
 
-    const user = await this.prisma.user
+    const user = await database.user
       .create({
         data: {
           email,
