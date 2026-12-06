@@ -9,6 +9,7 @@ import { EventsRepository } from './events.repository.js';
 import {
   ChangeEventStatusDto,
   CreateEventDto,
+  EventDiscoveryQueryDto,
   EventQueryDto,
   UpdateEventDto,
   DonationNeedInputDto,
@@ -21,6 +22,23 @@ import type { AuthenticatedUser } from '../../common/types/authenticated-user.js
 import { PrismaService } from '../../database/prisma.service.js';
 import { OrganizationAccessService } from '../organizations/organization-access.service.js';
 import { TransparencyRepository } from '../transparency/transparency.repository.js';
+
+function eventTextFilters({
+  search,
+  area,
+}: Pick<EventQueryDto, 'search' | 'area'>): Prisma.EventWhereInput {
+  const where: Prisma.EventWhereInput = {};
+  const term = search?.trim();
+  const location = area?.trim();
+  if (term) {
+    const match = { contains: term, mode: 'insensitive' } as const;
+    where.OR = [{ title: match }, { description: match }, { location: match }];
+  }
+  if (location) {
+    where.location = { contains: location, mode: 'insensitive' };
+  }
+  return where;
+}
 
 @Injectable()
 export class EventsService {
@@ -173,7 +191,7 @@ export class EventsService {
    * US-10: Khám phá & Tìm kiếm Chiến dịch công khai (hoặc lọc theo organizationId cho Organizer)
    */
   async getAllEvents(query: EventQueryDto) {
-    const where: Prisma.EventWhereInput = {};
+    const where = eventTextFilters(query);
 
     if (query.organizationId) {
       where.organizationId = query.organizationId;
@@ -190,21 +208,6 @@ export class EventsService {
         query.status && publicAllowedStatuses.includes(query.status)
           ? query.status
           : EventStatus.PUBLISHED;
-    }
-
-    // Tìm kiếm từ khóa theo title, description, hoặc location
-    if (query.search?.trim()) {
-      const term = query.search.trim();
-      where.OR = [
-        { title: { contains: term, mode: 'insensitive' } },
-        { description: { contains: term, mode: 'insensitive' } },
-        { location: { contains: term, mode: 'insensitive' } },
-      ];
-    }
-
-    // Lọc theo khu vực (area nằm trong location)
-    if (query.area?.trim()) {
-      where.location = { contains: query.area.trim(), mode: 'insensitive' };
     }
 
     // Lọc theo thời gian bắt đầu
@@ -242,6 +245,50 @@ export class EventsService {
     return events
       .sort((a, b) => b.createdAt.getTime() - a.createdAt.getTime())
       .map(({ createdAt: _createdAt, ...event }) => event);
+  }
+
+  async getDiscoveryEvents(query: EventDiscoveryQueryDto) {
+    const { skip = 0, take = 12 } = query;
+    const where = { ...eventTextFilters(query), status: EventStatus.PUBLISHED };
+    const category = query.category?.trim();
+    const categoryFilter: Prisma.EventWhereInput = category === 'disaster_relief'
+      ? { OR: [{ category }, { category: null }, { category: '' }] }
+      : { category: category || undefined };
+    const rows = await this.repository.findDiscoveryEvents(
+      { ...where, AND: category ? [categoryFilter] : undefined },
+      skip,
+      take + 1,
+    );
+    if (rows.length === 0) return { items: [], nextSkip: null };
+
+    const cards = rows.slice(0, take);
+    const { required, approved, pledged } = await this.repository.getDiscoveryTotals(
+      cards.map((card) => card.id),
+      cards.flatMap((card) => card.donationNeeds.map((need) => need.id)),
+    );
+    const requiredByEvent = new Map(required.map((total) => [total.eventId, total._sum.quantity ?? 0]));
+    const approvedByEvent = new Map(approved.map((total) => [total.eventId, total._count._all]));
+    const pledgedByNeed = new Map(pledged.map((total) => [total.donationNeedId, Number(total._sum.quantity)]));
+
+    return {
+      items: cards.map(({ donationNeeds, ...card }) => {
+        const need = donationNeeds[0];
+        return {
+          ...card,
+          imageUrl: card.imageUrl?.trim() || null,
+          neededVolunteers: Math.max(
+            0,
+            (requiredByEvent.get(card.id) ?? 0) - (approvedByEvent.get(card.id) ?? 0),
+          ),
+          primaryNeed: need ? {
+            itemType: need.itemType.name,
+            targetQuantity: Number(need.targetQuantity),
+            pledgedQuantity: pledgedByNeed.get(need.id) ?? 0,
+          } : null,
+        };
+      }),
+      nextSkip: rows.length > take ? skip + take : null,
+    };
   }
 
   /**

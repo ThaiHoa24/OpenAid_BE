@@ -106,6 +106,59 @@ export class EventsRepository {
     });
   }
 
+  findDiscoveryEvents(where: Prisma.EventWhereInput, skip: number, take: number) {
+    return this.prisma.event.findMany({
+      where,
+      skip,
+      take,
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      select: {
+        id: true,
+        title: true,
+        location: true,
+        startDate: true,
+        category: true,
+        imageUrl: true,
+        donationNeeds: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          take: 1,
+          select: {
+            id: true,
+            targetQuantity: true,
+            itemType: { select: { name: true } },
+          },
+        },
+      },
+    });
+  }
+
+  async getDiscoveryTotals(eventIds: string[], needIds: string[]) {
+    const [required, approved, pledged] = await Promise.all([
+      this.prisma.volunteerRole.groupBy({
+        by: ['eventId'],
+        where: { eventId: { in: eventIds } },
+        _sum: { quantity: true },
+      }),
+      this.prisma.volunteerApplication.groupBy({
+        by: ['eventId'],
+        where: { eventId: { in: eventIds }, status: 'APPROVED' },
+        _count: { _all: true },
+      }),
+      needIds.length > 0
+        ? this.prisma.donation.groupBy({
+            by: ['donationNeedId'],
+            where: {
+              eventId: { in: eventIds },
+              donationNeedId: { in: needIds },
+              status: { notIn: ['CANCELLED', 'REJECTED'] },
+            },
+            _sum: { quantity: true },
+          })
+        : [],
+    ]);
+    return { required, approved, pledged };
+  }
+
   async findById(id: string, tx?: Prisma.TransactionClient) {
     const client = tx ?? this.prisma;
     return client.event.findUnique({

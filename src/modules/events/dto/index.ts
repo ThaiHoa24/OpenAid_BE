@@ -188,6 +188,29 @@ export class EventQueryDto extends PaginationDto {
   status?: EventStatus;
 }
 
+export class EventDiscoveryQueryDto extends PaginationDto {
+  @ApiPropertyOptional({ default: 12, minimum: 1, maximum: 100 })
+  override take = 12;
+
+  @ApiPropertyOptional({ maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  search?: string;
+
+  @ApiPropertyOptional({ maxLength: 200 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(200)
+  area?: string;
+
+  @ApiPropertyOptional({ maxLength: 80 })
+  @IsOptional()
+  @IsString()
+  @MaxLength(80)
+  category?: string;
+}
+
 export class ChangeEventStatusDto {
   @ApiProperty({ enum: EventStatus })
   @IsEnum(EventStatus)
