@@ -48,6 +48,8 @@ describe('EventsService', () => {
     repository = {
       findById: vi.fn(),
       findHomeEvents: vi.fn(),
+      findDiscoveryEvents: vi.fn(),
+      getDiscoveryTotals: vi.fn(),
       findMany: vi.fn(),
       count: vi.fn(),
       create: vi.fn(),
@@ -334,6 +336,111 @@ describe('EventsService', () => {
         }),
       );
       expect(events).toEqual([sampleEvent]);
+    });
+
+    it('applies discovery filters before paging and aggregates only the returned cards', async () => {
+      const card = {
+        id: 'featured-event',
+        title: 'Flood relief',
+        location: 'Da Nang',
+        startDate: new Date('2026-11-10'),
+        category: null,
+        imageUrl: ' /cover.webp ',
+        donationNeeds: [{
+          id: 'primary-need',
+          targetQuantity: 100,
+          itemType: { name: 'Rice' },
+        }],
+      };
+      const event = {
+        findMany: vi.fn().mockResolvedValue([
+          card,
+          { ...card, id: 'next-event', donationNeeds: [{ id: 'next-need' }] },
+        ]),
+      };
+      const volunteerRole = {
+        groupBy: vi.fn().mockResolvedValue([{ eventId: card.id, _sum: { quantity: 8 } }]),
+      };
+      const volunteerApplication = {
+        groupBy: vi.fn().mockResolvedValue([{ eventId: card.id, _count: { _all: 3 } }]),
+      };
+      const donation = {
+        groupBy: vi.fn().mockResolvedValue([{ donationNeedId: 'primary-need', _sum: { quantity: 40 } }]),
+      };
+      const discoveryRepository = new EventsRepository({
+        event, volunteerRole, volunteerApplication, donation,
+      } as any);
+      const discovery = new EventsService(discoveryRepository, prisma, organizationAccessService, transparencyRepo);
+
+      await expect(discovery.getDiscoveryEvents({
+        search: ' flood ',
+        area: 'Da Nang',
+        category: 'disaster_relief',
+        skip: 2,
+        take: 1,
+      })).resolves.toEqual({
+        items: [{
+          id: card.id,
+          title: card.title,
+          location: card.location,
+          startDate: card.startDate,
+          category: null,
+          imageUrl: '/cover.webp',
+          neededVolunteers: 5,
+          primaryNeed: { itemType: 'Rice', targetQuantity: 100, pledgedQuantity: 40 },
+        }],
+        nextSkip: 3,
+      });
+      const match = { contains: 'flood', mode: 'insensitive' };
+      expect(event.findMany).toHaveBeenCalledWith({
+        skip: 2,
+        take: 2,
+        where: {
+          status: EventStatus.PUBLISHED,
+          OR: [{ title: match }, { description: match }, { location: match }],
+          location: { contains: 'Da Nang', mode: 'insensitive' },
+          AND: [{ OR: [{ category: 'disaster_relief' }, { category: null }, { category: '' }] }],
+        },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true, title: true, location: true, startDate: true, category: true, imageUrl: true,
+          donationNeeds: {
+            orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+            take: 1,
+            select: { id: true, targetQuantity: true, itemType: { select: { name: true } } },
+          },
+        },
+      });
+      expect(volunteerRole.groupBy).toHaveBeenCalledWith({
+        by: ['eventId'],
+        where: { eventId: { in: [card.id] } },
+        _sum: { quantity: true },
+      });
+      expect(volunteerApplication.groupBy).toHaveBeenCalledWith({
+        by: ['eventId'],
+        where: { eventId: { in: [card.id] }, status: 'APPROVED' },
+        _count: { _all: true },
+      });
+      expect(donation.groupBy).toHaveBeenCalledWith({
+        by: ['donationNeedId'],
+        where: {
+          eventId: { in: [card.id] },
+          donationNeedId: { in: ['primary-need'] },
+          status: { notIn: ['CANCELLED', 'REJECTED'] },
+        },
+        _sum: { quantity: true },
+      });
+    });
+
+    it('returns an empty discovery page without computing totals', async () => {
+      vi.spyOn(repository, 'findDiscoveryEvents').mockResolvedValue([]);
+      await expect(service.getDiscoveryEvents({ skip: 0, take: 12, category: 'health' }))
+        .resolves.toEqual({ items: [], nextSkip: null });
+      expect(repository.findDiscoveryEvents).toHaveBeenCalledWith({
+        status: EventStatus.PUBLISHED,
+        AND: [{ category: 'health' }],
+      }, 0, 13);
+      expect(repository.getDiscoveryTotals).not.toHaveBeenCalled();
     });
 
     it('returns event by id when found', async () => {

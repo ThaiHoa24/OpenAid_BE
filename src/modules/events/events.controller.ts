@@ -19,6 +19,7 @@ import {
   ChangeEventStatusDto,
   CreateEventDto,
   DonationNeedInputDto,
+  EventDiscoveryQueryDto,
   EventQueryDto,
   UpdateDonationNeedDto,
   UpdateEventDto,
@@ -144,6 +145,13 @@ export class EventsController {
   @ApiOperation({ summary: 'List published event summaries for the homepage' })
   getHomeEvents() {
     return this.service.getHomeEvents();
+  }
+
+  @Public()
+  @Get('discovery')
+  @ApiOperation({ summary: 'List public campaign cards with filters and pagination' })
+  getDiscoveryEvents(@Query() query: EventDiscoveryQueryDto) {
+    return this.service.getDiscoveryEvents(query);
   }
 
   @Public()
