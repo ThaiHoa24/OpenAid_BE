@@ -22,10 +22,42 @@ export class JwtAuthGuard extends AuthGuard('jwt') {
     );
 
     if (isPublic) {
+      const request = context.switchToHttp().getRequest<{
+        headers?: { authorization?: string };
+      }>();
+      const authHeader = request?.headers?.authorization;
+      if (
+        typeof authHeader === 'string' &&
+        authHeader.toLowerCase().startsWith('bearer ')
+      ) {
+        return super.canActivate(context);
+      }
       return true;
     }
 
     return super.canActivate(context);
+  }
+
+  handleRequest<TUser = any>(
+    err: any,
+    user: any,
+    info: any,
+    context: ExecutionContext,
+    status?: any,
+  ): TUser {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(
+      APP_CONSTANTS.IS_PUBLIC_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+
+    if (isPublic) {
+      if (err || !user) {
+        return undefined as TUser;
+      }
+      return user;
+    }
+
+    return super.handleRequest(err, user, info, context, status);
   }
 }
 
