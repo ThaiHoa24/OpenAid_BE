@@ -1,14 +1,21 @@
 import {
+  ArrayMinSize,
+  ArrayUnique,
+  Equals,
+  IsArray,
   IsEnum,
   IsInt,
   IsNotEmpty,
   IsNumber,
+  IsObject,
   IsOptional,
   IsString,
   IsUUID,
   Min,
+  ValidateNested,
 } from 'class-validator';
-import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
+import { Type } from 'class-transformer';
+import { ApiProperty, ApiPropertyOptional, OmitType } from '@nestjs/swagger';
 import { DistributionPointStatus } from '../../../common/enums/index.js';
 
 export class CreateDistributionDto {
@@ -35,6 +42,46 @@ export class CreateDistributionDto {
   @IsOptional()
   @IsString()
   notes?: string;
+}
+
+export class DistributionItemDto extends OmitType(CreateDistributionDto, [
+  'distributionPointId',
+] as const) {}
+
+export class DistributionEvidenceDto {
+  @ApiProperty()
+  @IsString()
+  @IsNotEmpty()
+  imageUrl!: string;
+
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  caption?: string;
+
+  @ApiProperty({ enum: [true] })
+  @Equals(true)
+  privacyConfirmed!: boolean;
+}
+
+export class CreateDistributionsDto {
+  @ApiProperty({ format: 'uuid' })
+  @IsUUID()
+  distributionPointId!: string;
+
+  @ApiProperty({ type: [DistributionItemDto] })
+  @IsArray()
+  @ArrayMinSize(1)
+  @ArrayUnique((item: DistributionItemDto | null) => item?.tripBatchId)
+  @ValidateNested({ each: true })
+  @Type(() => DistributionItemDto)
+  items!: DistributionItemDto[];
+
+  @ApiProperty({ type: DistributionEvidenceDto })
+  @ValidateNested()
+  @Type(() => DistributionEvidenceDto)
+  @IsObject()
+  evidence!: DistributionEvidenceDto;
 }
 
 export class UpdateDistributionPointDto {

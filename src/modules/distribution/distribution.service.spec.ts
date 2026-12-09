@@ -64,8 +64,10 @@ describe('DistributionService (OA-S5-07 Distribution Record & Point Execution)',
       },
       $transaction: vi.fn(async (cb: any) =>
         cb({
+          $queryRaw: vi.fn(),
           distributionRecord: {
             create: vi.fn(),
+            findMany: prisma.distributionRecord.findMany,
           },
         }),
       ),

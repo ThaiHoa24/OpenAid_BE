@@ -19,6 +19,7 @@ import {
   EvidenceReviewStatus,
 } from '../../common/enums/index.js';
 import { PrismaService } from '../../database/prisma.service.js';
+import { lockDistributionBatches } from '../distribution/distribution.repository.js';
 import { OrganizationAccessService } from '../organizations/organization-access.service.js';
 import { TransparencyRepository } from '../transparency/transparency.repository.js';
 
@@ -379,23 +380,6 @@ export class TripsService {
       throw new BadRequestException('Batch not found for this tripBatch');
     }
 
-    // Compute already distributed quantity for this tripBatch from DistributionRecord
-    const existingRecords = await this.prisma.distributionRecord.findMany({
-      where: { tripBatchId: dto.tripBatchId },
-      select: { distributedQuantity: true },
-    });
-    const alreadyDistributed = existingRecords.reduce(
-      (sum, r) => sum.plus(new Prisma.Decimal(r.distributedQuantity)),
-      new Prisma.Decimal(0),
-    );
-
-    const remainingInBatch = new Prisma.Decimal(batch.quantity).minus(alreadyDistributed);
-    if (distributedQty.greaterThan(remainingInBatch)) {
-      throw new BadRequestException(
-        `Distributed quantity (${dto.distributedQuantity}) exceeds remaining in batch (${remainingInBatch.toNumber()})`,
-      );
-    }
-
     if (!dto.privacyConfirmed) {
       throw new BadRequestException(
         'Must confirm privacy commitment for evidence upload',
@@ -403,6 +387,18 @@ export class TripsService {
     }
 
     return this.prisma.$transaction(async (tx) => {
+      await lockDistributionBatches(tx, [dto.tripBatchId]);
+      const { _sum } = await tx.distributionRecord.aggregate({
+        where: { tripBatchId: dto.tripBatchId },
+        _sum: { distributedQuantity: true },
+      });
+      const remainingInBatch = new Prisma.Decimal(batch.quantity).minus(_sum.distributedQuantity ?? 0);
+      if (distributedQty.greaterThan(remainingInBatch)) {
+        throw new BadRequestException(
+          `Distributed quantity (${dto.distributedQuantity}) exceeds remaining in batch (${remainingInBatch.toNumber()})`,
+        );
+      }
+
       // 1. Create distribution record
       const record = await tx.distributionRecord.create({
         data: {

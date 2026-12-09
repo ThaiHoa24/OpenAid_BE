@@ -8,6 +8,7 @@ import {
 import { DistributionService } from './distribution.service.js';
 import {
   CreateDistributionDto,
+  CreateDistributionsDto,
   UpdateDistributionPointDto,
 } from './dto/index.js';
 import { CurrentUser } from '../../common/decorators/index.js';
@@ -46,6 +47,17 @@ export class DistributionController {
     @Body() dto: CreateDistributionDto,
   ) {
     return this.service.createDistribution(actor, dto);
+  }
+
+  @Post('records/bulk')
+  @ApiOperation({
+    summary: 'Ghi nhận nhiều lô và bằng chứng tại một điểm phát',
+  })
+  createMany(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Body() dto: CreateDistributionsDto,
+  ) {
+    return this.service.createDistributions(actor, dto);
   }
 
   @Get('records/:id')

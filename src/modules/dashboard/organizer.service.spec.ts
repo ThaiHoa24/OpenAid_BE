@@ -14,6 +14,68 @@ const actor: AuthenticatedUser = {
 };
 
 describe('Organizer reads', () => {
+  it('scopes the campaign header and its totals to the caller’s organizer membership', async () => {
+    const findFirst = vi.fn().mockResolvedValue({
+      id: 'campaign',
+      _count: { donations: 25, donationNeeds: 2 },
+    });
+    const groupBy = vi
+      .fn()
+      .mockResolvedValue([{ status: 'APPROVED', _count: { _all: 29 } }]);
+    const aggregate = vi.fn().mockResolvedValue({ _sum: { quantity: 35 } });
+    const service = new OrganizerService(
+      {
+        event: { findFirst },
+        volunteerApplication: { groupBy },
+        volunteerRole: { aggregate },
+      } as unknown as PrismaService,
+      {} as OrganizationAccessService,
+    );
+
+    await expect(
+      service.eventWorkspace(actor, 'campaign'),
+    ).resolves.toMatchObject({
+      donationCount: 25,
+      needCount: 2,
+      totalRequiredVolunteers: 35,
+      volunteerCounts: { APPROVED: 29 },
+    });
+    const scope = {
+      id: 'campaign',
+      organization: {
+        members: { some: { userId: actor.id, role: 'ORGANIZER' } },
+      },
+    };
+    expect(findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: scope }),
+    );
+    expect(groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { eventId: 'campaign', event: scope } }),
+    );
+  });
+
+  it('projects trip cards without fetching batches, distribution records or evidence', async () => {
+    const findMany = vi.fn().mockResolvedValue([]);
+    const requireOrganizer = vi.fn().mockResolvedValue(undefined);
+    const service = new OrganizerService(
+      { trip: { findMany } } as unknown as PrismaService,
+      { requireOrganizer } as unknown as OrganizationAccessService,
+    );
+    await service.tripCards(actor, 'own-org', { skip: 0, take: 20 });
+    const [{ select, where }] = findMany.mock.calls[0];
+    expect(where.event).toEqual({ organizationId: 'own-org' });
+    expect(select._count.select).toEqual({
+      volunteers: true,
+      points: true,
+      batches: true,
+    });
+    expect(select).not.toHaveProperty('batches');
+    expect(select.points).toEqual({
+      where: { status: 'DISTRIBUTED' },
+      take: 1,
+      select: { id: true },
+    });
+  });
   it('checks the organization membership before requesting campaign data', async () => {
     const findMany = vi.fn();
     const requireOrganizer = vi

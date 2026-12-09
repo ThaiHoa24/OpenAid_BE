@@ -21,6 +21,7 @@ export function configureApplication(
   app.enableCors({
     origin: origins.length === 1 ? origins[0] : origins,
     credentials: true,
+    maxAge: 600,
   });
   app.setGlobalPrefix('api');
   app.useGlobalFilters(new AllExceptionsFilter());

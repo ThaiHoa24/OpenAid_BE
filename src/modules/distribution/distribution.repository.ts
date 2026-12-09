@@ -2,6 +2,14 @@ import { Injectable } from '@nestjs/common';
 import { Prisma } from '@prisma/client';
 import { PrismaService } from '../../database/prisma.service.js';
 
+export function lockDistributionBatches(
+  tx: Prisma.TransactionClient,
+  ids: string[],
+) {
+  const keys = Prisma.join(ids.map((id) => Prisma.sql`${id}::uuid`));
+  return tx.$queryRaw`SELECT id FROM trip_batches WHERE id IN (${keys}) ORDER BY id FOR UPDATE`;
+}
+
 @Injectable()
 export class DistributionRepository {
   constructor(protected readonly prisma: PrismaService) {}

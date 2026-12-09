@@ -1,12 +1,17 @@
 import {
   BadRequestException,
+  ConflictException,
   Injectable,
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, SystemRole, TransparencyEntityType } from '@prisma/client';
-import { DistributionRepository } from './distribution.repository.js';
+import {
+  DistributionRepository,
+  lockDistributionBatches,
+} from './distribution.repository.js';
 import {
   CreateDistributionDto,
+  CreateDistributionsDto,
   UpdateDistributionPointDto,
 } from './dto/index.js';
 import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
@@ -66,22 +71,23 @@ export class DistributionService {
 
     const qtyDecimal = new Prisma.Decimal(dto.distributedQuantity);
 
-    // Validate that cumulative distributed quantity across points does not exceed the batch total
-    const existingRecords = await this.prisma.distributionRecord.findMany({
-      where: { tripBatchId: dto.tripBatchId },
-    });
-    const currentDistributed = existingRecords.reduce(
-      (sum, r) => sum.plus(r.distributedQuantity),
-      new Prisma.Decimal(0),
-    );
-    const newTotal = currentDistributed.plus(qtyDecimal);
-    if (newTotal.greaterThan(tripBatch.batch.quantity)) {
-      throw new BadRequestException(
-        `Total distributed quantity (${newTotal}) would exceed the batch total quantity (${tripBatch.batch.quantity}). Already recorded: ${currentDistributed}`,
-      );
-    }
-
     return this.prisma.$transaction(async (tx) => {
+      await lockDistributionBatches(tx, [dto.tripBatchId]);
+      const existingRecords = await tx.distributionRecord.findMany({
+        where: { tripBatchId: dto.tripBatchId },
+        select: { distributedQuantity: true },
+      });
+      const currentDistributed = existingRecords.reduce(
+        (sum, record) => sum.plus(record.distributedQuantity),
+        new Prisma.Decimal(0),
+      );
+      const newTotal = currentDistributed.plus(qtyDecimal);
+      if (newTotal.greaterThan(tripBatch.batch.quantity)) {
+        throw new BadRequestException(
+          `Total distributed quantity (${newTotal}) would exceed the batch total quantity (${tripBatch.batch.quantity}). Already recorded: ${currentDistributed}`,
+        );
+      }
+
       const record = await this.repository.createRecord(
         {
           tripId: tripBatch.tripId,
@@ -123,6 +129,204 @@ export class DistributionService {
 
       return record;
     });
+  }
+
+  async createDistributions(
+    actor: AuthenticatedUser,
+    dto: CreateDistributionsDto,
+  ) {
+    const imageUrl = dto.evidence.imageUrl.trim();
+    if (!imageUrl)
+      throw new BadRequestException('Evidence image URL is required');
+    const caption = dto.evidence.caption?.trim() || null;
+    if (dto.evidence.privacyConfirmed !== true)
+      throw new BadRequestException(
+        'Evidence privacy confirmation is required',
+      );
+    const items = dto.items.map((item) => ({
+      ...item,
+      tripBatchId: item.tripBatchId.toLowerCase(),
+    }));
+    const tripBatchIds = items.map((item) => item.tripBatchId);
+    if (
+      !tripBatchIds.length ||
+      new Set(tripBatchIds).size !== tripBatchIds.length
+    ) {
+      throw new BadRequestException('Provide each trip batch once');
+    }
+    const point = await this.repository.findPoint(dto.distributionPointId);
+    if (!point) throw new NotFoundException('Distribution point not found');
+    if (actor.systemRole !== SystemRole.ADMIN) {
+      const leader = await this.prisma.tripVolunteer.findFirst({
+        where: {
+          tripId: point.tripId,
+          role: TripVolunteerRole.LEADER,
+          application: { userId: actor.id },
+        },
+        select: { id: true },
+      });
+      if (!leader)
+        await this.organizationAccessService.requireEventOrganizer(
+          actor.id,
+          point.trip.eventId,
+        );
+    }
+
+    return this.prisma.$transaction(
+      async (tx) => {
+        await lockDistributionBatches(tx, tripBatchIds);
+        const assignments = await tx.tripBatch.findMany({
+          where: { id: { in: tripBatchIds }, tripId: point.tripId },
+          select: {
+            id: true,
+            batch: { select: { quantity: true, batchCode: true } },
+          },
+        });
+        if (assignments.length !== items.length) {
+          throw new BadRequestException(
+            'All trip batches must belong to the distribution point trip',
+          );
+        }
+        const byId = new Map(
+          assignments.map((assignment) => [assignment.id, assignment.batch]),
+        );
+        const existing = await tx.distributionRecord.findMany({
+          where: { tripBatchId: { in: tripBatchIds } },
+        });
+        const totals = new Map<string, Prisma.Decimal>();
+        const atPoint = new Map<string, (typeof existing)[number]>();
+        for (const record of existing) {
+          totals.set(
+            record.tripBatchId,
+            (totals.get(record.tripBatchId) ?? new Prisma.Decimal(0)).plus(
+              record.distributedQuantity,
+            ),
+          );
+          if (record.distributionPointId === point.id)
+            atPoint.set(record.tripBatchId, record);
+        }
+
+        const pending: Prisma.DistributionRecordCreateManyInput[] = [];
+        for (const item of items) {
+          const quantity = new Prisma.Decimal(item.distributedQuantity);
+          const beneficiaries = item.beneficiaryCount ?? 0;
+          const notes = item.notes?.trim() || null;
+          const recorded = atPoint.get(item.tripBatchId);
+          if (recorded) {
+            if (
+              !recorded.distributedQuantity.equals(quantity) ||
+              recorded.beneficiaryCount !== beneficiaries ||
+              (recorded.notes || null) !== notes
+            ) {
+              throw new ConflictException(
+                'A different distribution is already recorded for this batch and point',
+              );
+            }
+            continue;
+          }
+          const batch = byId.get(item.tripBatchId)!;
+          if (
+            (totals.get(item.tripBatchId) ?? new Prisma.Decimal(0))
+              .plus(quantity)
+              .greaterThan(batch.quantity)
+          ) {
+            throw new BadRequestException(
+              `Distributed quantity exceeds the total for batch ${batch.batchCode}`,
+            );
+          }
+          pending.push({
+            tripId: point.tripId,
+            tripBatchId: item.tripBatchId,
+            distributionPointId: point.id,
+            distributedQuantity: quantity,
+            beneficiaryCount: beneficiaries,
+            notes,
+            confirmedById: actor.id,
+          });
+        }
+
+        const anchorBatchId = [...tripBatchIds].sort()[0];
+        const existingAnchor = atPoint.has(anchorBatchId);
+        const logs: Prisma.TransparencyLogCreateManyInput[] = [];
+        if (pending.length > 0) {
+          const created = await tx.distributionRecord.createManyAndReturn({
+            data: pending,
+          });
+          await this.repository.updatePoint(
+            point.id,
+            {
+              status: DistributionPointStatus.DISTRIBUTED,
+              distributedAt: new Date(),
+            },
+            tx,
+          );
+          for (const record of created) {
+            atPoint.set(record.tripBatchId, record);
+            logs.push({
+              eventId: point.trip.eventId,
+              actorId: actor.id,
+              action: 'DISTRIBUTION_RECORDED',
+              entityType: TransparencyEntityType.DISTRIBUTION_RECORD,
+              entityId: record.id,
+              newStatus: DistributionPointStatus.DISTRIBUTED,
+              details: {
+                pointName: point.name,
+                quantity: record.distributedQuantity.toNumber(),
+                beneficiaries: record.beneficiaryCount,
+                batchCode: byId.get(record.tripBatchId)!.batchCode,
+              },
+              isPublic: true,
+            });
+          }
+        }
+
+        // Anchor the photo to the same record even if the batch order changes on retry.
+        const recordId = atPoint.get(anchorBatchId)!.id;
+        const evidenceKey = {
+          distributionRecordId: recordId,
+          uploadedById: actor.id,
+          imageUrl,
+          caption,
+          privacyConfirmed: true,
+        };
+        let evidence = existingAnchor
+          ? await tx.evidence.findFirst({ where: evidenceKey })
+          : null;
+        if (!evidence) {
+          evidence = await tx.evidence.create({
+            data: {
+              ...evidenceKey,
+              tripId: point.tripId,
+              distributionPointId: point.id,
+              mimeType: 'image/jpeg',
+              sizeBytes: 0,
+            },
+          });
+          logs.push({
+            eventId: point.trip.eventId,
+            actorId: actor.id,
+            action: 'EVIDENCE_SUBMITTED',
+            entityType: TransparencyEntityType.EVIDENCE,
+            entityId: evidence.id,
+            evidenceId: evidence.id,
+            newStatus: evidence.reviewStatus,
+            details: {
+              tripCode: point.trip.tripCode,
+              pointName: point.name,
+              caption,
+            },
+            isPublic: false,
+          });
+        }
+        if (logs.length > 0)
+          await tx.transparencyLog.createMany({ data: logs });
+        return {
+          records: tripBatchIds.map((id) => atPoint.get(id)!),
+          evidence,
+        };
+      },
+      { timeout: 15_000 },
+    );
   }
 
   async getDistributionById(actor: AuthenticatedUser, id: string) {
