@@ -5,11 +5,13 @@ import {
   ReportsController,
 } from './dashboard.controller.js';
 import { OrganizationsModule } from '../organizations/organizations.module.js';
+import { OrganizerController } from './organizer.controller.js';
+import { OrganizerService } from './organizer.service.js';
 
 @Module({
   imports: [OrganizationsModule],
-  controllers: [DashboardController, ReportsController],
-  providers: [DashboardService],
+  controllers: [DashboardController, OrganizerController, ReportsController],
+  providers: [DashboardService, OrganizerService],
   exports: [DashboardService],
 })
 export class DashboardModule {}
