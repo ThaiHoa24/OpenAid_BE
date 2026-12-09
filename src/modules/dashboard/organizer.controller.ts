@@ -78,6 +78,24 @@ export class OrganizerController {
     return this.organizer.trips(actor, organizationId, query);
   }
 
+  @Get('trip-cards')
+  tripCards(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Query() query: OrganizerListQuery,
+  ) {
+    return this.organizer.tripCards(actor, organizationId, query);
+  }
+
+  @Get('trips/:tripId')
+  tripDetails(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('organizationId', ParseUUIDPipe) organizationId: string,
+    @Param('tripId', ParseUUIDPipe) tripId: string,
+  ) {
+    return this.organizer.tripDetails(actor, organizationId, tripId);
+  }
+
   @Get('evidence')
   evidence(
     @CurrentUser() actor: AuthenticatedUser,
@@ -85,5 +103,46 @@ export class OrganizerController {
     @Query() query: OrganizerEvidenceQuery,
   ) {
     return this.organizer.evidence(actor, organizationId, query);
+  }
+}
+
+@ApiTags('Organizer')
+@ApiBearerAuth('JWT-auth')
+@Controller('dashboard/events/:eventId')
+export class OrganizerEventController {
+  constructor(private readonly organizer: OrganizerService) {}
+
+  @Get('workspace')
+  workspace(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+  ) {
+    return this.organizer.eventWorkspace(actor, eventId);
+  }
+
+  @Get('requirements')
+  requirements(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+  ) {
+    return this.organizer.eventRequirements(actor, eventId);
+  }
+
+  @Get('volunteers')
+  volunteers(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: OrganizerVolunteerQuery,
+  ) {
+    return this.organizer.eventVolunteers(actor, eventId, query);
+  }
+
+  @Get('donations')
+  donations(
+    @CurrentUser() actor: AuthenticatedUser,
+    @Param('eventId', ParseUUIDPipe) eventId: string,
+    @Query() query: OrganizerDonationQuery,
+  ) {
+    return this.organizer.eventDonations(actor, eventId, query);
   }
 }
