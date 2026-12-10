@@ -4,6 +4,7 @@ import type { PaginationDto } from '../../common/dto/pagination.dto.js';
 import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
 import { PrismaService } from '../../database/prisma.service.js';
 import { OrganizationAccessService } from '../organizations/organization-access.service.js';
+import { readOrganizerSummary } from './organizer-summary.query.js';
 import type {
   OrganizerCampaignQuery,
   OrganizerDonationQuery,
@@ -564,102 +565,8 @@ export class OrganizerService {
   }
 
   summary(actor: AuthenticatedUser, organizationId: string) {
-    const scope = { event: { organizationId } };
-    const activeStatuses: Prisma.TripWhereInput['status'] = {
-      in: ['SCHEDULED', 'PREPARING', 'IN_TRANSIT'],
-    };
-
-    return this.read(actor, organizationId, 'summary', async () => {
-      const [
-        events,
-        donations,
-        batches,
-        trips,
-        applications,
-        pendingEvidence,
-        readyBatches,
-        activeTrips,
-      ] = await Promise.all([
-        this.prisma.event.groupBy({
-          by: ['status'],
-          where: { organizationId },
-          _count: { _all: true },
-        }),
-        this.prisma.donation.groupBy({
-          by: ['status'],
-          where: scope,
-          _count: { _all: true },
-        }),
-        this.prisma.batch.groupBy({
-          by: ['status'],
-          where: scope,
-          _count: { _all: true },
-        }),
-        this.prisma.trip.groupBy({
-          by: ['status'],
-          where: scope,
-          _count: { _all: true },
-        }),
-        this.prisma.volunteerApplication.count({
-          where: { ...scope, status: 'PENDING' },
-        }),
-        this.prisma.evidence.count({
-          where: { trip: scope, reviewStatus: 'PENDING' },
-        }),
-        this.prisma.batch.findMany({
-          where: { ...scope, status: { in: ['READY', 'ASSIGNED'] } },
-          orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
-          take: 4,
-          select: {
-            id: true,
-            batchCode: true,
-            status: true,
-            quantity: true,
-            itemType: catalogName,
-            unit: catalogName,
-            event: eventTitle,
-          },
-        }),
-        this.prisma.trip.findMany({
-          where: { ...scope, status: activeStatuses },
-          orderBy: [{ departureDate: 'desc' }, { id: 'desc' }],
-          take: 4,
-          select: {
-            id: true,
-            tripCode: true,
-            vehicle: true,
-            status: true,
-            event: eventTitle,
-            _count: { select: { points: true } },
-          },
-        }),
-      ]);
-
-      function count(
-        rows: { status: string; _count: { _all: number } }[],
-        status?: string,
-      ) {
-        return rows.reduce(
-          (total, row) =>
-            total + (!status || row.status === status ? row._count._all : 0),
-          0,
-        );
-      }
-
-      return {
-        eventsCount: count(events),
-        publishedEventsCount: count(events, 'PUBLISHED'),
-        donationsCount: count(donations),
-        pendingDonationsCount: count(donations, 'PENDING'),
-        batchesCount: count(batches),
-        readyBatchesCount: count(batches, 'READY'),
-        tripsCount: count(trips),
-        tripsInTransitCount: count(trips, 'IN_TRANSIT'),
-        pendingApplicationsCount: applications,
-        pendingEvidencesCount: pendingEvidence,
-        readyBatches,
-        activeTrips,
-      };
-    });
+    return this.read(actor, organizationId, 'summary', () =>
+      readOrganizerSummary(this.prisma, organizationId),
+    );
   }
 }

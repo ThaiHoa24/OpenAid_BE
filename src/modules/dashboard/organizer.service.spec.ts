@@ -14,6 +14,72 @@ const actor: AuthenticatedUser = {
 };
 
 describe('Organizer reads', () => {
+  it('checks Organizer membership before running one parameterized summary query', async () => {
+    const readyBatch = {
+      id: 'batch-1',
+      batchCode: 'BATCH-1',
+      quantity: '12.340',
+      status: 'READY',
+      itemType: { name: 'Rice' },
+      unit: { name: 'kg' },
+      event: {
+        id: 'event-1',
+        title: 'Campaign',
+        status: 'PUBLISHED',
+        organizationId: 'own-org',
+      },
+    };
+    const summary = {
+      eventsCount: 1,
+      publishedEventsCount: 1,
+      donationsCount: 0,
+      pendingDonationsCount: 0,
+      batchesCount: 1,
+      readyBatchesCount: 1,
+      tripsCount: 0,
+      tripsInTransitCount: 0,
+      pendingApplicationsCount: 0,
+      pendingEvidencesCount: 0,
+      readyBatches: [readyBatch],
+      activeTrips: [],
+    };
+    const query = vi.fn().mockResolvedValue([summary]);
+    const requireOrganizer = vi.fn().mockResolvedValue(undefined);
+    const service = new OrganizerService(
+      { $queryRaw: query } as unknown as PrismaService,
+      { requireOrganizer } as unknown as OrganizationAccessService,
+    );
+
+    const result = await service.summary(actor, 'own-org');
+    expect(requireOrganizer).toHaveBeenCalledWith(actor.id, 'own-org');
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(expect.any(Array), 'own-org');
+    expect(requireOrganizer.mock.invocationCallOrder[0]).toBeLessThan(
+      query.mock.invocationCallOrder[0],
+    );
+    expect(JSON.parse(JSON.stringify(result))).toEqual({
+      ...summary,
+      readyBatches: [{ ...readyBatch, quantity: '12.34' }],
+    });
+  });
+
+  it('denies the summary before any data query when the caller is not the organization’s Organizer', async () => {
+    const query = vi.fn();
+    const requireOrganizer = vi
+      .fn()
+      .mockRejectedValue(new ForbiddenException());
+    const service = new OrganizerService(
+      { $queryRaw: query } as unknown as PrismaService,
+      { requireOrganizer } as unknown as OrganizationAccessService,
+    );
+
+    await expect(service.summary(actor, 'other-org')).rejects.toThrow(
+      ForbiddenException,
+    );
+    expect(requireOrganizer).toHaveBeenCalledWith(actor.id, 'other-org');
+    expect(query).not.toHaveBeenCalled();
+  });
+
   it('scopes the campaign header and its totals to the caller’s organizer membership', async () => {
     const findFirst = vi.fn().mockResolvedValue({
       id: 'campaign',
