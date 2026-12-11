@@ -126,65 +126,69 @@ export class EventsService {
       );
     }
 
-    return this.prisma.$transaction(async (tx) => {
-      const created = await this.repository.create(
-        {
-          organization: { connect: { id: dto.organizationId } },
-          createdBy: { connect: { id: actor.id } },
-          title: dto.title.trim(),
-          description: dto.description?.trim(),
-          location: dto.location.trim(),
-          contactName: dto.contactName.trim(),
-          contactPhone: dto.contactPhone?.trim(),
-          startDate: start,
-          endDate: end,
-          status: initialStatus,
-          category: dto.category?.trim(),
-          imageUrl: dto.imageUrl?.trim() || null,
-          volunteerRoles:
-            dto.volunteerRoles && dto.volunteerRoles.length > 0
-              ? {
-                  create: dto.volunteerRoles.map((vr) => ({
-                    name: vr.name.trim(),
-                    quantity: vr.quantity,
-                    description: vr.description?.trim(),
-                  })),
-                }
-              : undefined,
-          donationNeeds:
-            dto.donationNeeds && dto.donationNeeds.length > 0
-              ? {
-                  create: dto.donationNeeds.map((dn) => ({
-                    itemType: { connect: { id: dn.itemTypeId } },
-                    unit: { connect: { id: dn.unitId } },
-                    targetQuantity: new Prisma.Decimal(dn.targetQuantity),
-                    notes: dn.notes?.trim(),
-                  })),
-                }
-              : undefined,
-        } as Prisma.EventCreateInput,
-        tx,
-      );
+    const data: Prisma.EventUncheckedCreateInput = {
+      organizationId: dto.organizationId,
+      createdById: actor.id,
+      title: dto.title.trim(),
+      description: dto.description?.trim(),
+      location: dto.location.trim(),
+      contactName: dto.contactName.trim(),
+      contactPhone: dto.contactPhone?.trim(),
+      startDate: start,
+      endDate: end,
+      status: initialStatus,
+      category: dto.category?.trim(),
+      imageUrl: dto.imageUrl?.trim() || null,
+      volunteerRoles: dto.volunteerRoles?.length
+        ? {
+            createMany: {
+              data: dto.volunteerRoles.map((role) => ({
+                name: role.name.trim(),
+                quantity: role.quantity,
+                description: role.description?.trim(),
+              })),
+            },
+          }
+        : undefined,
+      donationNeeds: dto.donationNeeds?.length
+        ? {
+            createMany: {
+              data: dto.donationNeeds.map((need) => ({
+                itemTypeId: need.itemTypeId,
+                unitId: need.unitId,
+                targetQuantity: new Prisma.Decimal(need.targetQuantity),
+                notes: need.notes?.trim(),
+              })),
+            },
+          }
+        : undefined,
+    };
 
-      if (initialStatus === EventStatus.PENDING_APPROVAL) {
-        await this.transparencyRepo.append(tx, {
-          eventId: created.id,
-          action: 'EVENT_SUBMITTED_FOR_APPROVAL',
-          entityType: TransparencyEntityType.EVENT,
-          entityId: created.id,
-          actorId: actor.id,
-          oldStatus: EventStatus.DRAFT,
-          newStatus: EventStatus.PENDING_APPROVAL,
-          details: {
-            title: created.title,
-            organizationId: dto.organizationId,
-          },
-          isPublic: false,
-        });
-      }
+    return this.prisma.$transaction(
+      async (tx) => {
+        const created = await this.repository.create(data, tx);
 
-      return created;
-    });
+        if (initialStatus === EventStatus.PENDING_APPROVAL) {
+          await this.transparencyRepo.append(tx, {
+            eventId: created.id,
+            action: 'EVENT_SUBMITTED_FOR_APPROVAL',
+            entityType: TransparencyEntityType.EVENT,
+            entityId: created.id,
+            actorId: actor.id,
+            oldStatus: EventStatus.DRAFT,
+            newStatus: EventStatus.PENDING_APPROVAL,
+            details: {
+              title: created.title,
+              organizationId: dto.organizationId,
+            },
+            isPublic: false,
+          });
+        }
+
+        return created;
+      },
+      { timeout: 15_000 },
+    );
   }
 
   /**
