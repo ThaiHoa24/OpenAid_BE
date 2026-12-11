@@ -134,7 +134,26 @@ describe('EventsService', () => {
         mockActor.id,
         'org-uuid-1',
       );
-      expect(repository.create).toHaveBeenCalled();
+      expect(repository.create).toHaveBeenCalledWith(
+        expect.objectContaining({
+          organizationId: 'org-uuid-1',
+          createdById: mockActor.id,
+          volunteerRoles: {
+            createMany: {
+              data: [{ name: 'Transport', quantity: 5, description: 'Drive vans' }],
+            },
+          },
+          donationNeeds: {
+            createMany: {
+              data: [expect.objectContaining({ itemTypeId: 'item-1', unitId: 'unit-1' })],
+            },
+          },
+        }),
+        prisma,
+      );
+      expect(prisma.$transaction).toHaveBeenCalledWith(expect.any(Function), {
+        timeout: 15_000,
+      });
       expect(result.status).toBe(EventStatus.DRAFT);
     });
 

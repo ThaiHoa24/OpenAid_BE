@@ -191,7 +191,7 @@ export class EventsRepository {
     return client.event.count({ where });
   }
 
-  async create(data: Prisma.EventCreateInput, tx?: Prisma.TransactionClient) {
+  async create(data: Prisma.EventCreateArgs['data'], tx?: Prisma.TransactionClient) {
     const client = tx ?? this.prisma;
     return client.event.create({
       data,
