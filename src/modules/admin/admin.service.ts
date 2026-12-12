@@ -10,6 +10,8 @@ import { PaginationDto } from '../../common/dto/pagination.dto.js';
 import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
 import {
   AdminEventQueryDto,
+  AdminOrganizationQueryDto,
+  AdminUserQueryDto,
   ModerateEventStatusDto,
   ReviewOrganizationDto,
   SetUserActiveDto,
@@ -20,6 +22,34 @@ import {
   TransparencyEntityType,
 } from '../../common/enums/index.js';
 import { TransparencyRepository } from '../transparency/transparency.repository.js';
+import { EVENT_DETAIL_INCLUDE } from '../events/events.repository.js';
+import { readAdminDashboard } from './admin-dashboard.query.js';
+import { readAdminEventPage } from './admin-events.query.js';
+
+function searchTerm(search?: string) {
+  return search?.trim().replace(/[\\%_]/g, '\\$&');
+}
+
+function adminPage<T>(
+  items: T[],
+  query: PaginationDto,
+  counts: Record<string, number>,
+  statuses?: string[],
+) {
+  const all = Object.values(counts).reduce((sum, count) => sum + count, 0);
+  const total = statuses
+    ? statuses.reduce((sum, status) => sum + (counts[status] ?? 0), 0)
+    : all;
+  const { skip, take } = query;
+  return {
+    items,
+    counts: { ...counts, ALL: all },
+    total,
+    skip,
+    take,
+    nextSkip: skip + take < total ? skip + take : null,
+  };
+}
 
 @Injectable()
 export class AdminService {
@@ -27,6 +57,52 @@ export class AdminService {
     private readonly prisma: PrismaService,
     private readonly transparencyRepo: TransparencyRepository = new TransparencyRepository(prisma),
   ) {}
+
+  getDashboardSummary() {
+    return readAdminDashboard(this.prisma);
+  }
+
+  async getOrganizationsPage(query: AdminOrganizationQueryDto) {
+    const term = searchTerm(query.search);
+    const search: Prisma.OrganizationWhereInput = term
+      ? {
+          OR: [
+            { name: { contains: term, mode: 'insensitive' } },
+            { email: { contains: term, mode: 'insensitive' } },
+            { address: { contains: term, mode: 'insensitive' } },
+          ],
+        }
+      : {};
+    const statuses = query.status === 'DISABLED'
+      ? [OrgStatus.SUSPENDED, OrgStatus.REJECTED]
+      : query.status ? [query.status] : undefined;
+    const [items, groups] = await Promise.all([
+      this.prisma.organization.findMany({
+        where: { ...search, status: statuses && { in: statuses } },
+        skip: query.skip,
+        take: query.take,
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        select: {
+          id: true,
+          name: true,
+          description: true,
+          email: true,
+          phoneNumber: true,
+          address: true,
+          status: true,
+          createdAt: true,
+          _count: { select: { events: true, members: true } },
+        },
+      }),
+      this.prisma.organization.groupBy({
+        by: ['status'],
+        where: search,
+        _count: { _all: true },
+      }),
+    ]);
+    const counts = Object.fromEntries(groups.map((row) => [row.status, row._count._all]));
+    return adminPage(items, query, counts, statuses);
+  }
 
   async getPendingOrganizations(query: PaginationDto) {
     return this.prisma.organization.findMany({
@@ -84,8 +160,35 @@ export class AdminService {
     });
   }
 
-  async getAllUsers(query: PaginationDto) {
+  async getUsersPage(query: AdminUserQueryDto) {
+    const term = searchTerm(query.search);
+    const search: Prisma.UserWhereInput = term
+      ? {
+          OR: [
+            { fullName: { contains: term, mode: 'insensitive' } },
+            { email: { contains: term, mode: 'insensitive' } },
+            { phoneNumber: { contains: term, mode: 'insensitive' } },
+          ],
+        }
+      : {};
+    const isActive = query.status ? query.status === 'ACTIVE' : undefined;
+    const [items, groups] = await Promise.all([
+      this.getAllUsers(query, { ...search, isActive }),
+      this.prisma.user.groupBy({
+        by: ['isActive'],
+        where: search,
+        _count: { _all: true },
+      }),
+    ]);
+    const counts = Object.fromEntries(
+      groups.map((row) => [row.isActive ? 'ACTIVE' : 'DISABLED', row._count._all]),
+    );
+    return adminPage(items, query, counts, query.status && [query.status]);
+  }
+
+  async getAllUsers(query: PaginationDto, where?: Prisma.UserWhereInput) {
     return this.prisma.user.findMany({
+      where,
       skip: query.skip,
       take: query.take,
       select: {
@@ -117,7 +220,7 @@ export class AdminService {
           },
         },
       },
-      orderBy: { createdAt: 'desc' },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
     });
   }
 
@@ -155,6 +258,21 @@ export class AdminService {
       return EventStatus.CLOSED;
     }
     return status as EventStatus;
+  }
+
+  async getEventsPage(query: AdminEventQueryDto) {
+    const status = query.status && this.normalizeEventStatus(query.status);
+    const { items, counts } = await readAdminEventPage(this.prisma, query, status);
+    return adminPage(items, query, counts, status && [status]);
+  }
+
+  async getEventDetail(id: string) {
+    const event = await this.prisma.event.findUnique({
+      where: { id },
+      include: EVENT_DETAIL_INCLUDE,
+    });
+    if (!event) throw new NotFoundException('Event not found');
+    return event;
   }
 
   async getAllEvents(query: AdminEventQueryDto) {

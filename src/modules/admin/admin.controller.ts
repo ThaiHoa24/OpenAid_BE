@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, Patch, Query } from '@nestjs/common';
+import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Query } from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -12,6 +12,8 @@ import { PaginationDto } from '../../common/dto/pagination.dto.js';
 import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
 import {
   AdminEventQueryDto,
+  AdminOrganizationQueryDto,
+  AdminUserQueryDto,
   ModerateEventStatusDto,
   ReviewOrganizationDto,
   SetUserActiveDto,
@@ -23,6 +25,18 @@ import {
 @Controller('admin')
 export class AdminController {
   constructor(private readonly service: AdminService) {}
+
+  @Get('summary')
+  @ApiOperation({ summary: 'Get platform totals, pending organizations, and recent audit logs' })
+  summary() {
+    return this.service.getDashboardSummary();
+  }
+
+  @Get('organizations')
+  @ApiOperation({ summary: 'List and filter organizations with pagination and status totals' })
+  organizations(@Query() query: AdminOrganizationQueryDto) {
+    return this.service.getOrganizationsPage(query);
+  }
 
   @Get('organizations/pending')
   @ApiOperation({
@@ -80,6 +94,12 @@ export class AdminController {
     return this.service.getAllUsers(query);
   }
 
+  @Get('users/list')
+  @ApiOperation({ summary: 'List and filter users with pagination and status totals' })
+  usersPage(@Query() query: AdminUserQueryDto) {
+    return this.service.getUsersPage(query);
+  }
+
   @Patch('users/:id/active')
   @ApiOperation({
     summary:
@@ -122,6 +142,18 @@ export class AdminController {
   })
   events(@Query() query: AdminEventQueryDto) {
     return this.service.getAllEvents(query);
+  }
+
+  @Get('events/list')
+  @ApiOperation({ summary: 'List campaign cards with filters, pagination, and status totals' })
+  eventsPage(@Query() query: AdminEventQueryDto) {
+    return this.service.getEventsPage(query);
+  }
+
+  @Get('events/:id')
+  @ApiOperation({ summary: 'Get the full campaign for moderation, including non-public campaigns' })
+  eventDetail(@Param('id', ParseUUIDPipe) id: string) {
+    return this.service.getEventDetail(id);
   }
 
   @Patch('events/:id/status')
