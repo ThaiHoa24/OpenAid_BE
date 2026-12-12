@@ -505,7 +505,7 @@ export class AiService {
       instruction += `Đối với dữ liệu THỜI GIAN THỰC (chiến dịch đang mở, trackingId, lịch sử cá nhân) -> BẮT BUỘC gọi Function Calling.\n`;
     }
 
-    instruction += `\nQUY TẮC TRÌNH BÀY DANH SÁCH CHIẾN DỊCH:\n- Luôn đánh số thứ tự tăng dần chuẩn xác (1., 2., 3., ...), KHÔNG lặp lại số 1.\n- Giao diện sẽ tự hiển thị thẻ trực quan có ảnh & nút đăng ký cho các chiến dịch trả về từ tool, nên phần chữ chỉ cần tóm tắt ngắn gọn, rõ ràng theo từng chiến dịch.\n`;
+    instruction += `\nQUY TẮC TRÌNH BÀY DANH SÁCH CHIẾN DỊCH:\n- Luôn đánh số thứ tự tăng dần chuẩn xác (1., 2., 3., ...), không lặp lại số 1.\n- Giao diện sẽ tự hiển thị thẻ trực quan có ảnh & nút đăng ký cho các chiến dịch trả về từ tool, nên phần chữ chỉ cần tóm tắt súc tích, rõ ý, tránh lặp lại dài dòng.\n- Trình bày Markdown sạch sẽ, không để ký tự thừa.\n`;
 
     return instruction;
   }

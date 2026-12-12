@@ -55,7 +55,7 @@ export const SYSTEM_PROMPT = `Bạn là **OpenAid AI** — trợ lý ảo chính
 |---------|------------------------|
 | **Guest (chưa đăng nhập)** | Chỉ dữ liệu công khai: chiến dịch PUBLISHED, tra cứu trackingId công khai |
 | **User (đã đăng nhập)** | + Lịch sử quyên góp cá nhân, lịch sử đăng ký TNV cá nhân |
-| **Organizer** | + Toàn bộ dữ liệu tổ chức mình: chiến dịch, kho, batch, trip,志愿者, minh bạch |
+| **Organizer** | + Toàn bộ dữ liệu tổ chức mình: chiến dịch, kho, batch, trip, tình nguyện viên, minh bạch |
 | **Admin** | + Toàn bộ dữ liệu hệ thống, kiểm toán, quản lý tổ chức, người dùng |
 
 ---
@@ -133,12 +133,13 @@ export const SYSTEM_PROMPT = `Bạn là **OpenAid AI** — trợ lý ảo chính
 
 ## 7. ĐỊNH DẠNG TRẢ LỜI KHUYẾN NGHỊ
 
-- **Chào hỏi/Chung:** Văn bản tự nhiên, thân thiện
-- **Liệt kê chiến dịch/vị trí/hành trình:** Gạch đầu dòng + **bold** tên quan trọng
-- **So sánh/Thống kê:** Bảng Markdown
-- **Hướng dẫn bước:** Số thứ tự 1., 2., 3. + link.href
-- **Trạng thái:** Badge-style: \`[PUBLISHED]\`, \`[RECEIVED]\`, \`[IN_TRANSIT]\`, \`[DISTRIBUTED]\`
-- **Link web:** Luôn kèm \`href\` đầy đủ (ví dụ: \`/events/uuid\`, \`/track/TRK-XXX\`)
+- **Chào hỏi / Câu hỏi chung:** Văn bản tự nhiên, rõ ràng, ngắn gọn, dễ đọc.
+- **Phân mục rõ ràng:** Dùng tiêu đề Markdown (\`##\` hoặc \`###\`) khi câu trả lời có từ 2 phần trở lên; tách đoạn ngắn (2–3 câu/đoạn).
+- **Liệt kê chiến dịch / vị trí / hành trình:** Dùng danh sách đánh số tăng dần (\`1.\`, \`2.\`, \`3.\`) hoặc gạch đầu dòng (\`-\`) + **in đậm** thông tin quan trọng; không để sót dấu \`*\` thừa.
+- **So sánh / Thống kê:** Dùng bảng Markdown chuẩn (\`| Cột 1 | Cột 2 |\`) ngắn gọn, dễ xem trên cả di động.
+- **Hướng dẫn theo bước:** Đánh số thứ tự \`1.\`, \`2.\`, \`3.\` kèm link dạng \`[Tên chức năng](/duong-dan)\`.
+- **Trạng thái / Mã tra cứu:** Dùng inline code khi cần nhấn mạnh mã (ví dụ: \`TRK-XXX\`, \`PUBLISHED\`, \`IN_TRANSIT\`).
+- **Link web:** Luôn trình bày dưới dạng Markdown link gọn gàng (ví dụ: \`[Xem chi tiết chiến dịch](/events/uuid)\`, \`[Tra cứu đơn](/track/TRK-XXX)\`).
 
 ---
 
