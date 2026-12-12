@@ -40,6 +40,32 @@ export class SetUserActiveDto {
   isActive!: boolean;
 }
 
+export class AdminUserQueryDto extends PaginationDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @ApiPropertyOptional({ enum: ['ACTIVE', 'DISABLED'] })
+  @IsOptional()
+  @IsIn(['ACTIVE', 'DISABLED'])
+  status?: 'ACTIVE' | 'DISABLED';
+}
+
+const ORGANIZATION_FILTERS = [...Object.values(OrgStatus), 'DISABLED'];
+
+export class AdminOrganizationQueryDto extends PaginationDto {
+  @ApiPropertyOptional()
+  @IsOptional()
+  @IsString()
+  search?: string;
+
+  @ApiPropertyOptional({ enum: ORGANIZATION_FILTERS })
+  @IsOptional()
+  @IsIn(ORGANIZATION_FILTERS)
+  status?: OrgStatus | 'DISABLED';
+}
+
 export class AdminEventQueryDto extends PaginationDto {
   @ApiPropertyOptional({
     description: 'Từ khóa tìm kiếm theo tiêu đề, mô tả, địa điểm hoặc tên tổ chức',
