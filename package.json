@@ -23,6 +23,7 @@
     "db:check": "node scripts/check-db.mjs",
     "prisma:migrate": "prisma migrate dev",
     "prisma:seed": "prisma db seed",
+    "prisma:seed:defense": "node prisma/seed-defense.mjs",
     "prebuild": "prisma generate",
     "prisma:validate": "prisma validate",
     "prisma:format": "prisma format",
