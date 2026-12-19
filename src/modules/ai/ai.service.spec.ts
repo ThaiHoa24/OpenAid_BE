@@ -50,10 +50,9 @@ describe('AI conversation history', () => {
 
   it('loads sorted and serialized messages for the owner', async () => {
     const { service, prisma } = setup();
-    prisma.chatConversation.findUnique.mockResolvedValue(summary);
-    prisma.chatMessage.findMany.mockResolvedValue([
+    prisma.chatConversation.findUnique.mockResolvedValue({ ...summary, messages: [
       { id: 'message-1', role: 'ASSISTANT', content: 'Xin chào', createdAt: updatedAt, feedback: 'LIKE' },
-    ]);
+    ] });
 
     await expect(service.getConversation('user-1', summary.id)).resolves.toEqual({
       ...summary,
@@ -61,10 +60,13 @@ describe('AI conversation history', () => {
         { id: 'message-1', role: 'assistant', content: 'Xin chào', createdAt: updatedAt.toISOString(), feedback: 'like' },
       ],
     });
-    expect(prisma.chatMessage.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { conversationId: summary.id },
-      orderBy: { createdAt: 'asc' },
+    expect(prisma.chatConversation.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: summary.id, userId: 'user-1' },
+      select: expect.objectContaining({
+        messages: expect.objectContaining({ orderBy: { createdAt: 'asc' } }),
+      }),
     }));
+    expect(prisma.chatMessage.findMany).not.toHaveBeenCalled();
   });
 
   it('returns 404 for a conversation outside the account before querying messages', async () => {

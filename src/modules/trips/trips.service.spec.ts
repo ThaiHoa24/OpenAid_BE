@@ -61,6 +61,7 @@ describe('TripsService (OA-S4-03 / OA-S4-06 Trip Lifecycle & Authorization)', ()
     } as unknown as TripsRepository;
 
     prisma = {
+      event: { findUnique: vi.fn() },
       batch: {
         findMany: vi.fn(),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
@@ -100,6 +101,30 @@ describe('TripsService (OA-S4-03 / OA-S4-06 Trip Lifecycle & Authorization)', ()
     } as unknown as TransparencyRepository;
 
     service = new TripsService(repository, prisma, orgAccess, transparencyRepo);
+  });
+
+  it('scopes a trip page by event, membership and draft visibility before loading rows', async () => {
+    const page = { items: [], total: 0, skip: 0, take: 20 };
+    vi.mocked(repository.findByEvent).mockResolvedValue(page);
+    await service.getTripsByEvent(undefined, mockEventId, page);
+    expect(repository.findByEvent).toHaveBeenCalledWith({
+      id: mockEventId, OR: [{ status: { not: 'DRAFT' } }],
+    }, 0, 20);
+    await service.getTripsByEvent(mockOrganizer, mockEventId, page);
+    expect(repository.findByEvent).toHaveBeenLastCalledWith({
+      id: mockEventId, OR: [
+        { status: { not: 'DRAFT' } },
+        { organization: { members: { some: { userId: mockOrganizer.id, role: 'ORGANIZER' } } } },
+      ],
+    }, 0, 20);
+    await service.getTripsByEvent(mockAdmin, mockEventId, page);
+    expect(repository.findByEvent).toHaveBeenLastCalledWith({ id: mockEventId }, 0, 20);
+    expect(prisma.event.findUnique).not.toHaveBeenCalled();
+    vi.mocked(repository.findByEvent).mockResolvedValue(null);
+    vi.mocked(prisma.event.findUnique).mockResolvedValueOnce({ id: mockEventId } as any)
+      .mockResolvedValueOnce(null);
+    await expect(service.getTripsByEvent(mockStranger, mockEventId, page)).rejects.toThrow(ForbiddenException);
+    await expect(service.getTripsByEvent(undefined, 'missing', page)).resolves.toEqual(page);
   });
 
   describe('createTrip', () => {

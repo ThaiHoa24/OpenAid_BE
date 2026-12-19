@@ -132,37 +132,34 @@ export class EvidenceService {
   async getEvidenceByTrip(actor: AuthenticatedUser, tripId: string) {
     const trip = await this.prisma.trip.findUnique({
       where: { id: tripId },
-    });
-    if (!trip) {
-      throw new NotFoundException('Trip not found');
-    }
-
-    if (actor.systemRole !== SystemRole.ADMIN) {
-      let isOrganizer = false;
-      try {
-        await this.organizationAccessService.requireEventOrganizer(
-          actor.id,
-          trip.eventId,
-        );
-        isOrganizer = true;
-      } catch {
-        isOrganizer = false;
-      }
-
-      const isTripVolunteer = await this.prisma.tripVolunteer.findFirst({
-        where: {
-          tripId: trip.id,
-          application: {
-            userId: actor.id,
+      select: {
+        volunteers: {
+          where: { application: { userId: actor.id } },
+          select: { id: true }, take: 1,
+        },
+        event: {
+          select: {
+            organization: {
+              select: {
+                members: {
+                  where: { userId: actor.id, role: 'ORGANIZER' },
+                  select: { id: true }, take: 1,
+                },
+              },
+            },
           },
         },
-      });
-
-      if (!isOrganizer && !isTripVolunteer) {
-        throw new ForbiddenException(
-          'Chỉ Organizer hoặc Tình nguyện viên tham gia chuyến xe mới có quyền xem bằng chứng nội bộ',
-        );
-      }
+      },
+    });
+    if (!trip) throw new NotFoundException('Trip not found');
+    if (
+      actor.systemRole !== SystemRole.ADMIN &&
+      !trip.event.organization.members.length &&
+      !trip.volunteers.length
+    ) {
+      throw new ForbiddenException(
+        'Chỉ Organizer hoặc Tình nguyện viên tham gia chuyến xe mới có quyền xem bằng chứng nội bộ',
+      );
     }
 
     return this.prisma.evidence.findMany({

@@ -1,5 +1,6 @@
 import {
   BadRequestException,
+  ConflictException,
   ForbiddenException,
   Injectable,
   NotFoundException,
@@ -43,28 +44,25 @@ export class TripsService {
     eventId: string,
     query: PaginationDto,
   ) {
-    const event =
-      typeof this.prisma?.event?.findUnique === 'function'
-        ? await this.prisma.event.findUnique({ where: { id: eventId } })
-        : null;
-
-    if (event && event.status === EventStatus.DRAFT) {
-      if (!actor) {
-        throw new ForbiddenException(
-          'Only organizers can view trips of a draft event',
-        );
-      }
-      if (actor.systemRole !== SystemRole.ADMIN) {
-        await this.organizationAccessService.requireEventOrganizer(
-          actor.id,
-          eventId,
-        );
-      }
-    }
-
     const skip = query.skip ?? 0;
     const take = query.take ?? 20;
-    return this.repository.findByEvent(eventId, skip, take);
+    // Scope the parent event before joining its trips, counts and public evidence.
+    const scope: Prisma.EventWhereInput = { id: eventId };
+    if (actor?.systemRole !== SystemRole.ADMIN) {
+      scope.OR = [{ status: { not: EventStatus.DRAFT } }];
+      if (actor) {
+        scope.OR.push({
+          organization: { members: { some: { userId: actor.id, role: 'ORGANIZER' } } },
+        });
+      }
+    }
+    const page = await this.repository.findByEvent(scope, skip, take);
+    if (page) return page;
+    // Keep the original empty page for an unknown event and 403 for a private draft.
+    if (await this.prisma.event.findUnique({ where: { id: eventId }, select: { id: true } })) {
+      throw new ForbiddenException('Only organizers can view trips of a draft event');
+    }
+    return { items: [], total: 0, skip, take };
   }
 
   async getTripById(actor: AuthenticatedUser, id: string) {
@@ -155,73 +153,88 @@ export class TripsService {
 
     const tripCode = this.generateTripCode();
 
-    return this.prisma.$transaction(async (tx) => {
-      const trip = await tx.trip.create({
-        data: {
-          tripCode,
+    return this.prisma.$transaction(
+      async (tx) => {
+        // Claim the batches atomically in case two organizers submit the same load.
+        const assigned = await tx.batch.updateMany({
+          where: {
+            id: { in: dto.batchIds },
+            eventId: dto.eventId,
+            status: { in: [BatchStatus.READY, BatchStatus.DRAFT] },
+          },
+          data: { status: BatchStatus.ASSIGNED },
+        });
+        if (assigned.count !== dto.batchIds.length) {
+          throw new ConflictException(
+            'Lô hàng đã thay đổi. Vui lòng tải lại danh sách lô hàng trước khi lập chuyến.',
+          );
+        }
+
+        const trip = await tx.trip.create({
+          data: {
+            tripCode,
+            eventId: dto.eventId,
+            createdById: actor.id,
+            departurePoint: dto.departurePoint.trim(),
+            departureDate: new Date(dto.departureDate),
+            vehicle: dto.vehicle?.trim(),
+            status: TripStatus.SCHEDULED,
+            // Both relations inherit (tripId, eventId) from the parent trip.
+            batches: {
+              create: dto.batchIds.map(
+                (batchId): Prisma.TripBatchUncheckedCreateWithoutTripInput => ({
+                  batchId,
+                }),
+              ),
+            },
+            volunteers: {
+              create: dto.volunteers.map(
+                (v): Prisma.TripVolunteerUncheckedCreateWithoutTripInput => ({
+                  applicationId: v.applicationId,
+                  role: v.role,
+                }),
+              ),
+            },
+            points: {
+              create: dto.points.map((p) => ({
+                position: p.position,
+                name: p.name.trim(),
+                location: p.location.trim(),
+                mapUrl: p.mapUrl?.trim(),
+              })),
+            },
+          },
+          include: {
+            batches: true,
+            volunteers: true,
+            points: {
+              orderBy: { position: 'asc' },
+            },
+          },
+        });
+
+        await this.transparencyRepo.append(tx, {
           eventId: dto.eventId,
-          createdById: actor.id,
-          departurePoint: dto.departurePoint.trim(),
-          departureDate: new Date(dto.departureDate),
-          vehicle: dto.vehicle?.trim(),
-          status: TripStatus.SCHEDULED,
-          batches: {
-            create: dto.batchIds.map((batchId) => ({
-              batchId,
-              eventId: dto.eventId,
-            })),
+          actorId: actor.id,
+          action: 'TRIP_CREATED',
+          entityType: TransparencyEntityType.TRIP,
+          entityId: trip.id,
+          newStatus: TripStatus.SCHEDULED,
+          details: {
+            tripCode,
+            departurePoint: dto.departurePoint,
+            departureDate: dto.departureDate,
+            batchCount: dto.batchIds.length,
+            volunteerCount: dto.volunteers.length,
+            pointCount: dto.points.length,
           },
-          volunteers: {
-            create: dto.volunteers.map((v) => ({
-              applicationId: v.applicationId,
-              eventId: dto.eventId,
-              role: v.role,
-            })),
-          },
-          points: {
-            create: dto.points.map((p) => ({
-              position: p.position,
-              name: p.name.trim(),
-              location: p.location.trim(),
-              mapUrl: p.mapUrl?.trim(),
-            })),
-          },
-        },
-        include: {
-          batches: true,
-          volunteers: true,
-          points: {
-            orderBy: { position: 'asc' },
-          },
-        },
-      });
+          isPublic: true,
+        });
 
-      // Update batches to ASSIGNED
-      await tx.batch.updateMany({
-        where: { id: { in: dto.batchIds } },
-        data: { status: BatchStatus.ASSIGNED },
-      });
-
-      await this.transparencyRepo.append(tx, {
-        eventId: dto.eventId,
-        actorId: actor.id,
-        action: 'TRIP_CREATED',
-        entityType: TransparencyEntityType.TRIP,
-        entityId: trip.id,
-        newStatus: TripStatus.SCHEDULED,
-        details: {
-          tripCode,
-          departurePoint: dto.departurePoint,
-          departureDate: dto.departureDate,
-          batchCount: dto.batchIds.length,
-          volunteerCount: dto.volunteers.length,
-          pointCount: dto.points.length,
-        },
-        isPublic: true,
-      });
-
-      return trip;
-    });
+        return trip;
+      },
+      { timeout: 15_000 },
+    );
   }
 
   async updateTrip(actor: AuthenticatedUser, id: string, dto: UpdateTripDto) {

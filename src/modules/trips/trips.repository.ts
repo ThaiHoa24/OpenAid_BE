@@ -87,67 +87,70 @@ export class TripsRepository {
     });
   }
 
-  async findByEvent(eventId: string, skip = 0, take = 20) {
-    const [items, total] = await Promise.all([
-      this.prisma.trip.findMany({
-        where: { eventId },
-        skip,
-        take,
-        orderBy: { departureDate: 'desc' },
-        include: {
-          batches: {
-            include: {
-              batch: {
-                include: {
-                  itemType: true,
-                  unit: true,
-                },
-              },
-            },
-          },
-          volunteers: {
-            include: {
-              application: {
-                include: {
-                  user: {
-                    select: {
-                      id: true,
-                      fullName: true,
-                      email: true,
-                      phoneNumber: true,
-                    },
-                  },
-                  volunteerRole: true,
-                },
-              },
-            },
-          },
-          points: {
-            orderBy: { position: 'asc' },
-            include: {
-              records: {
-                include: {
-                  tripBatch: {
-                    include: {
-                      batch: true,
-                    },
+  async findByEvent(where: Prisma.EventWhereInput, skip = 0, take = 20) {
+    const event = await this.prisma.event.findFirst({
+      where,
+      select: {
+        _count: { select: { trips: true } },
+        trips: {
+          skip,
+          take,
+          orderBy: { departureDate: 'desc' },
+          include: {
+            batches: {
+              include: {
+                batch: {
+                  include: {
+                    itemType: true,
+                    unit: true,
                   },
                 },
               },
-              evidence: {
-                where: {
-                  reviewStatus: 'APPROVED',
-                  privacyConfirmed: true,
+            },
+            volunteers: {
+              include: {
+                application: {
+                  include: {
+                    user: {
+                      select: {
+                        id: true,
+                        fullName: true,
+                        email: true,
+                        phoneNumber: true,
+                      },
+                    },
+                    volunteerRole: true,
+                  },
+                },
+              },
+            },
+            points: {
+              orderBy: { position: 'asc' },
+              include: {
+                records: {
+                  include: {
+                    tripBatch: {
+                      include: {
+                        batch: true,
+                      },
+                    },
+                  },
+                },
+                evidence: {
+                  where: {
+                    reviewStatus: 'APPROVED',
+                    privacyConfirmed: true,
+                  },
                 },
               },
             },
           },
         },
-      }),
-      this.prisma.trip.count({ where: { eventId } }),
-    ]);
-
-    return { items, total, skip, take };
+      },
+    });
+    return event
+      ? { items: event.trips, total: event._count.trips, skip, take }
+      : null;
   }
 
   async update(

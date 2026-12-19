@@ -1,5 +1,6 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { UsersRepository } from './users.repository.js';
+import { toMembership } from './membership.js';
 import { UpdateUserDto } from './dto/index.js';
 
 @Injectable()
@@ -25,12 +26,6 @@ export class UsersService {
 
   async getMemberships(userId: string) {
     const memberships = await this.usersRepo.findMemberships(userId);
-    return memberships.map((m) => ({
-      organizationId: m.organizationId,
-      organizationName: m.organization.name,
-      organizationCode: m.organization.code,
-      organizationStatus: m.organization.status,
-      role: m.role,
-    }));
+    return memberships.map(toMembership);
   }
 }

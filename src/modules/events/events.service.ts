@@ -5,6 +5,8 @@ import {
   NotFoundException,
 } from '@nestjs/common';
 import { Prisma, TransparencyEntityType } from '@prisma/client';
+import { recruitmentTotals } from './recruitment.js';
+import { readEventProgress } from './event-progress.query.js';
 import { EventsRepository } from './events.repository.js';
 import {
   ChangeEventStatusDto,
@@ -241,7 +243,12 @@ export class EventsService {
       where,
       orderBy: { startDate: 'asc' },
     });
-    return this.enrichEvents(events);
+    const progress = await readEventProgress(this.prisma, events.map(event => event.id));
+    return events.map(event => ({
+      ...event,
+      volunteerRoles: event.volunteerRoles.map(progress.role),
+      donationNeeds: event.donationNeeds.map(progress.need),
+    }));
   }
 
   async getHomeEvents() {
@@ -266,23 +273,22 @@ export class EventsService {
     if (rows.length === 0) return { items: [], nextSkip: null };
 
     const cards = rows.slice(0, take);
-    const { required, approved, pledged } = await this.repository.getDiscoveryTotals(
+    const pledged = await this.repository.getDiscoveryPledges(
       cards.map((card) => card.id),
       cards.flatMap((card) => card.donationNeeds.map((need) => need.id)),
     );
-    const requiredByEvent = new Map(required.map((total) => [total.eventId, total._sum.quantity ?? 0]));
-    const approvedByEvent = new Map(approved.map((total) => [total.eventId, total._count._all]));
     const pledgedByNeed = new Map(pledged.map((total) => [total.donationNeedId, Number(total._sum.quantity)]));
 
     return {
-      items: cards.map(({ donationNeeds, ...card }) => {
+      items: cards.map(({ donationNeeds, volunteerRoles, ...card }) => {
+        const { totalRequiredVolunteers, totalApprovedVolunteers } = recruitmentTotals(volunteerRoles);
         const need = donationNeeds[0];
         return {
           ...card,
           imageUrl: card.imageUrl?.trim() || null,
           neededVolunteers: Math.max(
             0,
-            (requiredByEvent.get(card.id) ?? 0) - (approvedByEvent.get(card.id) ?? 0),
+            totalRequiredVolunteers - totalApprovedVolunteers,
           ),
           primaryNeed: need ? {
             itemType: need.itemType.name,
@@ -299,131 +305,16 @@ export class EventsService {
    * US-10: Xem chi tiết Chiến dịch
    */
   async getEventById(id: string) {
-    const event = await this.repository.findById(id);
-    if (!event) {
-      throw new NotFoundException('Event not found');
-    }
-    const [enriched] = await this.enrichEvents([event]);
-    return enriched;
-  }
-
-  private async enrichEvents<T extends Record<string, any>>(
-    events: T[],
-  ): Promise<T[]> {
-    if (
-      events.length === 0 ||
-      typeof this.prisma?.volunteerApplication?.findMany !== 'function' ||
-      typeof this.prisma?.donation?.findMany !== 'function' ||
-      typeof this.prisma?.inventory?.findMany !== 'function'
-    ) {
-      return events;
-    }
-
-    const eventIds = events.map((e) => e.id).filter(Boolean);
-    if (eventIds.length === 0) return events;
-
-    const [approvedApps, donations, inventories] = await Promise.all([
-      this.prisma.volunteerApplication.findMany({
-        where: { eventId: { in: eventIds }, status: 'APPROVED' },
-        select: { eventId: true, volunteerRoleId: true },
-      }),
-      this.prisma.donation.findMany({
-        where: {
-          eventId: { in: eventIds },
-          status: { notIn: ['CANCELLED', 'REJECTED'] },
-        },
-        select: {
-          eventId: true,
-          donationNeedId: true,
-          quantity: true,
-          receivedQuantity: true,
-        },
-      }),
-      this.prisma.inventory.findMany({
-        where: { eventId: { in: eventIds } },
-        select: {
-          eventId: true,
-          itemTypeId: true,
-          unitId: true,
-          receivedQuantity: true,
-          distributedQuantity: true,
-        },
-      }),
+    const [event, progress] = await Promise.all([
+      this.repository.findById(id),
+      readEventProgress(this.prisma, [id]),
     ]);
-
-    const approvedByRole = new Map<string, number>();
-    for (const app of approvedApps) {
-      approvedByRole.set(
-        app.volunteerRoleId,
-        (approvedByRole.get(app.volunteerRoleId) ?? 0) + 1,
-      );
-    }
-
-    const pledgedByNeed = new Map<string, number>();
-    const receivedByNeed = new Map<string, number>();
-    for (const don of donations) {
-      const qty =
-        typeof don.quantity === 'object' && don.quantity?.toNumber
-          ? don.quantity.toNumber()
-          : Number(don.quantity ?? 0);
-      const rec =
-        typeof don.receivedQuantity === 'object' &&
-        don.receivedQuantity?.toNumber
-          ? don.receivedQuantity.toNumber()
-          : Number(don.receivedQuantity ?? 0);
-      pledgedByNeed.set(
-        don.donationNeedId,
-        (pledgedByNeed.get(don.donationNeedId) ?? 0) + qty,
-      );
-      receivedByNeed.set(
-        don.donationNeedId,
-        (receivedByNeed.get(don.donationNeedId) ?? 0) + rec,
-      );
-    }
-
-    const inventoryByKey = new Map<
-      string,
-      { received: number; distributed: number }
-    >();
-    for (const inv of inventories) {
-      const rec =
-        typeof inv.receivedQuantity === 'object' && inv.receivedQuantity?.toNumber
-          ? inv.receivedQuantity.toNumber()
-          : Number(inv.receivedQuantity ?? 0);
-      const dist =
-        typeof inv.distributedQuantity === 'object' &&
-        inv.distributedQuantity?.toNumber
-          ? inv.distributedQuantity.toNumber()
-          : Number(inv.distributedQuantity ?? 0);
-      inventoryByKey.set(`${inv.eventId}:${inv.itemTypeId}:${inv.unitId}`, {
-        received: rec,
-        distributed: dist,
-      });
-    }
-
-    return events.map((ev) => ({
-      ...ev,
-      volunteerRoles: Array.isArray(ev.volunteerRoles)
-        ? ev.volunteerRoles.map((r: any) => ({
-            ...r,
-            approvedQuantity: approvedByRole.get(r.id) ?? 0,
-          }))
-        : ev.volunteerRoles,
-      donationNeeds: Array.isArray(ev.donationNeeds)
-        ? ev.donationNeeds.map((n: any) => {
-            const inv = inventoryByKey.get(
-              `${ev.id}:${n.itemTypeId}:${n.unitId}`,
-            );
-            return {
-              ...n,
-              pledgedQuantity: pledgedByNeed.get(n.id) ?? 0,
-              receivedQuantity:
-                inv?.received ?? receivedByNeed.get(n.id) ?? 0,
-              distributedQuantity: inv?.distributed ?? 0,
-            };
-          })
-        : ev.donationNeeds,
-    }));
+    if (!event) throw new NotFoundException('Event not found');
+    return {
+      ...event,
+      volunteerRoles: event.volunteerRoles.map(progress.role),
+      donationNeeds: event.donationNeeds.map(progress.need),
+    };
   }
 
   /**
@@ -809,15 +700,12 @@ export class EventsService {
    * KAN-17: Lấy danh sách Donation Needs theo Event ID
    */
   async getDonationNeeds(eventId: string) {
-    const event = await this.repository.findById(eventId);
-    if (!event) {
-      throw new NotFoundException('Event not found');
-    }
-    const needs = await this.repository.findDonationNeedsByEventId(eventId);
-    const [enriched] = await this.enrichEvents([
-      { id: eventId, donationNeeds: needs },
+    const [event, progress] = await Promise.all([
+      this.repository.findEventNeeds(eventId),
+      readEventProgress(this.prisma, [eventId]),
     ]);
-    return enriched.donationNeeds;
+    if (!event) throw new NotFoundException('Event not found');
+    return event.donationNeeds.map(progress.need);
   }
 
   /**

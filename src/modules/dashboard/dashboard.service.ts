@@ -18,13 +18,31 @@ export class DashboardService {
   async getOverviewStats(actor: AuthenticatedUser, eventId: string) {
     const event = await this.prisma.event.findUnique({
       where: { id: eventId },
-      include: {
-        organization: true,
-        volunteerRoles: true,
+      select: {
+        id: true,
+        title: true,
+        status: true,
+        organizationId: true,
+        organization: { select: { name: true } },
+        volunteerRoles: { select: { id: true, name: true, quantity: true } },
         donationNeeds: {
           include: {
-            itemType: true,
-            unit: true,
+            itemType: { select: { name: true } },
+            unit: { select: { name: true } },
+          },
+        },
+        inventory: {
+          include: {
+            itemType: { select: { name: true } },
+            unit: { select: { name: true } },
+          },
+        },
+        _count: {
+          select: {
+            donations: true,
+            batches: true,
+            trips: true,
+            volunteerApplications: true,
           },
         },
       },
@@ -35,62 +53,61 @@ export class DashboardService {
     }
 
     if (actor.systemRole !== SystemRole.ADMIN) {
-      await this.organizationAccessService.requireEventOrganizer(
+      await this.organizationAccessService.requireOrganizer(
         actor.id,
-        eventId,
+        event.organizationId,
       );
     }
 
-    const [
-      donationsCount,
-      batchesCount,
-      tripsCount,
-      applicationsCount,
-      pendingEvidencesCount,
-      inventories,
-      donations,
-      applications,
-    ] = await Promise.all([
-      this.prisma.donation.count({ where: { eventId } }),
-      this.prisma.batch.count({ where: { eventId } }),
-      this.prisma.trip.count({ where: { eventId } }),
-      this.prisma.volunteerApplication.count({ where: { eventId } }),
-      typeof this.prisma?.evidence?.count === 'function'
-        ? this.prisma.evidence.count({
-            where: { trip: { eventId }, reviewStatus: 'PENDING' },
-          })
-        : Promise.resolve(0),
-      this.prisma.inventory.findMany({
-        where: { eventId },
-        include: {
-          itemType: true,
-          unit: true,
-        },
+    const inventories = event.inventory;
+    const {
+      donations: donationsCount,
+      batches: batchesCount,
+      trips: tripsCount,
+      volunteerApplications: applicationsCount,
+    } = event._count;
+    const [pendingEvidencesCount, donations, applications] = await Promise.all([
+      this.prisma.evidence.count({
+        where: { trip: { eventId }, reviewStatus: 'PENDING' },
       }),
-      this.prisma.donation.findMany({
-        where: { eventId },
-        select: {
-          itemTypeId: true,
-          unitId: true,
-          quantity: true,
-          status: true,
-        },
+      this.prisma.donation.groupBy({
+        by: ['itemTypeId', 'unitId'],
+        where: { eventId, status: DonationStatus.PENDING },
+        _sum: { quantity: true },
+        _count: { _all: true },
       }),
-      this.prisma.volunteerApplication.findMany({
+      this.prisma.volunteerApplication.groupBy({
+        by: ['volunteerRoleId', 'status'],
         where: { eventId },
-        select: {
-          volunteerRoleId: true,
-          status: true,
-        },
+        _count: { _all: true },
       }),
     ]);
-
-    const pendingDonationsCount = donations.filter(
-      (d) => d.status === DonationStatus.PENDING,
-    ).length;
-    const pendingApplicationsCount = applications.filter(
-      (a) => a.status === VolunteerApplicationStatus.PENDING,
-    ).length;
+    const pendingDonationsCount = donations.reduce(
+      (sum, d) => sum + d._count._all,
+      0,
+    );
+    const pendingApplicationsCount = applications.reduce(
+      (sum, row) =>
+        sum +
+        (row.status === VolunteerApplicationStatus.PENDING
+          ? row._count._all
+          : 0),
+      0,
+    );
+    const itemKey = (row: { itemTypeId: string; unitId: string }) =>
+      `${row.itemTypeId}:${row.unitId}`;
+    const inventoryByItem = new Map(
+      inventories.map((row) => [itemKey(row), row]),
+    );
+    const pledgedByItem = new Map(
+      donations.map((row) => [itemKey(row), Number(row._sum.quantity ?? 0)]),
+    );
+    const applicants = new Map(
+      applications.map((row) => [
+        `${row.volunteerRoleId}:${row.status}`,
+        row._count._all,
+      ]),
+    );
 
     // Inventory summary
     const inventorySummary = inventories.map((inv) => ({
@@ -114,17 +131,8 @@ export class DashboardService {
       const target = dn.targetQuantity.toNumber();
       totalNeededQuantity += target;
 
-      const matchingDonations = donations.filter(
-        (d) => d.itemTypeId === dn.itemTypeId && d.unitId === dn.unitId,
-      );
-
-      const pledged = matchingDonations
-        .filter((d) => d.status === DonationStatus.PENDING)
-        .reduce((sum, d) => sum + d.quantity.toNumber(), 0);
-
-      const inv = inventories.find(
-        (i) => i.itemTypeId === dn.itemTypeId && i.unitId === dn.unitId,
-      );
+      const pledged = pledgedByItem.get(itemKey(dn)) ?? 0;
+      const inv = inventoryByItem.get(itemKey(dn));
 
       const received = inv ? inv.receivedQuantity.toNumber() : 0;
       const available = inv ? inv.availableQuantity.toNumber() : 0;
@@ -170,16 +178,9 @@ export class DashboardService {
 
     const volunteerRolesProgress = event.volunteerRoles.map((vr) => {
       totalVolunteerTarget += vr.quantity;
-      const roleApps = applications.filter((a) => a.volunteerRoleId === vr.id);
-      const approvedCount = roleApps.filter(
-        (a) => a.status === VolunteerApplicationStatus.APPROVED,
-      ).length;
-      const pendingCount = roleApps.filter(
-        (a) => a.status === VolunteerApplicationStatus.PENDING,
-      ).length;
-      const rejectedCount = roleApps.filter(
-        (a) => a.status === VolunteerApplicationStatus.REJECTED,
-      ).length;
+      const approvedCount = applicants.get(`${vr.id}:APPROVED`) ?? 0;
+      const pendingCount = applicants.get(`${vr.id}:PENDING`) ?? 0;
+      const rejectedCount = applicants.get(`${vr.id}:REJECTED`) ?? 0;
 
       totalVolunteerApproved += approvedCount;
 

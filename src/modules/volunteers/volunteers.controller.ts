@@ -1,4 +1,13 @@
-import { Body, Controller, Get, Param, Patch, Post } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  Param,
+  ParseUUIDPipe,
+  Patch,
+  Post,
+  Query,
+} from '@nestjs/common';
 import {
   ApiBearerAuth,
   ApiOperation,
@@ -51,8 +60,11 @@ export class VolunteersController {
     description:
       'Danh sách các đơn ứng tuyển và thông tin điểm danh của người dùng.',
   })
-  getMyApplications(@CurrentUser('id') userId: string) {
-    return this.service.getMyApplications(userId);
+  getMyApplications(
+    @CurrentUser('id') userId: string,
+    @Query('eventId', new ParseUUIDPipe({ optional: true })) eventId?: string,
+  ) {
+    return this.service.getMyApplications(userId, eventId);
   }
 
   @Get('event/:eventId')

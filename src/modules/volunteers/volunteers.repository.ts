@@ -82,9 +82,9 @@ export class VolunteersRepository {
     });
   }
 
-  async findMyApplications(userId: string) {
+  async findMyApplications(userId: string, eventId?: string) {
     return this.prisma.volunteerApplication.findMany({
-      where: { userId },
+      where: { userId, eventId },
       include: {
         event: {
           select: {

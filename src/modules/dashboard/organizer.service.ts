@@ -5,6 +5,9 @@ import type { AuthenticatedUser } from '../../common/types/authenticated-user.js
 import { PrismaService } from '../../database/prisma.service.js';
 import { OrganizationAccessService } from '../organizations/organization-access.service.js';
 import { readOrganizerSummary } from './organizer-summary.query.js';
+import { recruitmentSelect, recruitmentTotals } from '../events/recruitment.js';
+import { readEventProgress } from '../events/event-progress.query.js';
+import { readOrganizerTrip } from './organizer-trip.query.js';
 import type {
   OrganizerCampaignQuery,
   OrganizerDonationQuery,
@@ -52,6 +55,10 @@ const tripDetailsInclude = {
     },
   },
 } satisfies Prisma.TripInclude;
+
+export type OrganizerTripDetails = Prisma.TripGetPayload<{
+  include: typeof tripDetailsInclude;
+}>;
 
 async function readPage<T>(
   { skip, take }: PaginationDto,
@@ -166,75 +173,33 @@ export class OrganizerService {
   }
 
   async eventRequirements(actor: AuthenticatedUser, eventId: string) {
-    const scope = { eventId, event: this.eventScope(actor, eventId) };
-    const [roles, needs, approved, pledged, inventories] = await Promise.all([
-      this.prisma.volunteerRole.findMany({
-        where: scope,
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        select: { id: true, name: true, description: true, quantity: true },
-      }),
-      this.prisma.donationNeed.findMany({
-        where: scope,
-        orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
-        select: {
-          id: true,
-          itemTypeId: true,
-          unitId: true,
-          targetQuantity: true,
-          notes: true,
-          itemType: catalogName,
-          unit: catalogName,
+    const event = await this.prisma.event.findFirst({
+      where: this.eventScope(actor, eventId),
+      select: {
+        volunteerRoles: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: { id: true, name: true, description: true, quantity: true },
         },
-      }),
-      this.prisma.volunteerApplication.groupBy({
-        by: ['volunteerRoleId'],
-        where: { ...scope, status: 'APPROVED' },
-        _count: { _all: true },
-      }),
-      this.prisma.donation.groupBy({
-        by: ['donationNeedId'],
-        where: { ...scope, status: { notIn: ['CANCELLED', 'REJECTED'] } },
-        _sum: { quantity: true, receivedQuantity: true },
-      }),
-      this.prisma.inventory.findMany({
-        where: scope,
-        select: {
-          itemTypeId: true,
-          unitId: true,
-          receivedQuantity: true,
-          distributedQuantity: true,
+        donationNeeds: {
+          orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
+          select: {
+            id: true,
+            itemTypeId: true,
+            unitId: true,
+            targetQuantity: true,
+            notes: true,
+            itemType: catalogName,
+            unit: catalogName,
+          },
         },
-      }),
-    ]);
-    const approvedByRole = new Map(
-      approved.map((row) => [row.volunteerRoleId, row._count._all]),
-    );
-    const pledgedByNeed = new Map(
-      pledged.map((row) => [row.donationNeedId, row._sum]),
-    );
-    const inventoryByItem = new Map(
-      inventories.map((row) => [`${row.itemTypeId}:${row.unitId}`, row]),
-    );
+      },
+    });
+    if (!event) return { id: eventId, volunteerRoles: [], donationNeeds: [] };
+    const progress = await readEventProgress(this.prisma, [eventId]);
     return {
       id: eventId,
-      volunteerRoles: roles.map((role) => ({
-        ...role,
-        approvedQuantity: approvedByRole.get(role.id) ?? 0,
-      })),
-      donationNeeds: needs.map((need) => {
-        const inventory = inventoryByItem.get(
-          `${need.itemTypeId}:${need.unitId}`,
-        );
-        const totals = pledgedByNeed.get(need.id);
-        return {
-          ...need,
-          pledgedQuantity: Number(totals?.quantity ?? 0),
-          receivedQuantity: Number(
-            inventory?.receivedQuantity ?? totals?.receivedQuantity ?? 0,
-          ),
-          distributedQuantity: Number(inventory?.distributedQuantity ?? 0),
-        };
-      }),
+      volunteerRoles: event.volunteerRoles.map(progress.role),
+      donationNeeds: event.donationNeeds.map(progress.need),
     };
   }
 
@@ -258,6 +223,7 @@ export class OrganizerService {
               startDate: true,
               endDate: true,
               rejectionReason: true,
+              volunteerRoles: { select: recruitmentSelect },
               _count: {
                 select: {
                   volunteerApplications: true,
@@ -277,34 +243,12 @@ export class OrganizerService {
       const counts = Object.fromEntries(
         statusGroups.map((row) => [row.status, row._count._all]),
       );
-      const eventIds = page.items.map((event) => event.id);
-      if (eventIds.length === 0) return { ...page, counts };
-
-      const [required, approved] = await Promise.all([
-        this.prisma.volunteerRole.groupBy({
-          by: ['eventId'],
-          where: { eventId: { in: eventIds } },
-          _sum: { quantity: true },
-        }),
-        this.prisma.volunteerApplication.groupBy({
-          by: ['eventId'],
-          where: { eventId: { in: eventIds }, status: 'APPROVED' },
-          _count: { _all: true },
-        }),
-      ]);
-      const requiredByEvent = new Map(
-        required.map((row) => [row.eventId, row._sum.quantity]),
-      );
-      const approvedByEvent = new Map(
-        approved.map((row) => [row.eventId, row._count._all]),
-      );
       return {
         ...page,
         counts,
-        items: page.items.map((event) => ({
+        items: page.items.map(({ volunteerRoles, ...event }) => ({
           ...event,
-          totalRequiredVolunteers: requiredByEvent.get(event.id) ?? 0,
-          totalApprovedVolunteers: approvedByEvent.get(event.id) ?? 0,
+          ...recruitmentTotals(volunteerRoles),
         })),
       };
     });
@@ -512,19 +456,24 @@ export class OrganizerService {
     );
   }
 
-  tripDetails(
+  async tripDetails(
     actor: AuthenticatedUser,
     organizationId: string,
     tripId: string,
   ) {
-    return this.read(actor, organizationId, 'trip-details', async () => {
-      const trip = await this.prisma.trip.findFirst({
-        where: { id: tripId, event: { organizationId } },
-        include: tripDetailsInclude,
-      });
-      if (!trip) throw new NotFoundException('Trip not found');
-      return trip;
-    });
+    const startedAt = performance.now();
+    try {
+      return await readOrganizerTrip(
+        this.prisma,
+        actor,
+        organizationId,
+        tripId,
+      );
+    } finally {
+      this.logger.log(
+        `trip-details queryMs=${Math.round(performance.now() - startedAt)}`,
+      );
+    }
   }
 
   evidence(

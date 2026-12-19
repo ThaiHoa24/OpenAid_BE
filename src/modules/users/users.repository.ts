@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../../database/prisma.service.js';
+import { membershipSelection } from './membership.js';
 import { UpdateUserDto } from './dto/index.js';
 
 @Injectable()
@@ -58,19 +59,7 @@ export class UsersRepository {
   async findMemberships(userId: string) {
     return this.prisma.organizationMember.findMany({
       where: { userId },
-      select: {
-        organizationId: true,
-        role: true,
-        organization: {
-          select: {
-            id: true,
-            name: true,
-            code: true,
-            status: true,
-          },
-        },
-      },
-      orderBy: { createdAt: 'desc' },
+      ...membershipSelection,
     });
   }
 }

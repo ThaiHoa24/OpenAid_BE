@@ -1,4 +1,4 @@
-import { ForbiddenException } from '@nestjs/common';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 import { describe, expect, it, vi } from 'vitest';
 import { SystemRole } from '@prisma/client';
 import type { AuthenticatedUser } from '../../common/types/authenticated-user.js';
@@ -117,6 +117,73 @@ describe('Organizer reads', () => {
     );
     expect(groupBy).toHaveBeenCalledWith(
       expect.objectContaining({ where: { eventId: 'campaign', event: scope } }),
+    );
+  });
+
+  it('loads one scoped trip and its relations in a single database call', async () => {
+    const trip = {
+      id: 'trip',
+      departureDate: '2026-12-17T00:00:00+00:00',
+      completedAt: null,
+      batches: [{ batch: { quantity: '264.000', lostQuantity: '0.125' } }],
+      points: [
+        { position: 1, records: [{ distributedQuantity: '2.050' }] },
+        { position: 2, records: [], evidence: [] },
+      ],
+      volunteers: [],
+    };
+    const query = vi.fn().mockResolvedValue([{ trip: JSON.stringify(trip) }]);
+    const service = new OrganizerService(
+      { $queryRaw: query } as unknown as PrismaService,
+      {} as OrganizationAccessService,
+    );
+
+    const detail = await service.tripDetails(actor, 'own-org', 'trip');
+    expect(query).toHaveBeenCalledTimes(1);
+    expect(query).toHaveBeenCalledWith(
+      expect.any(Array),
+      'own-org',
+      false,
+      'own-org',
+      actor.id,
+      'trip',
+    );
+    expect(detail.departureDate.toISOString()).toBe('2026-12-17T00:00:00.000Z');
+    expect(detail.completedAt).toBeNull();
+    expect(detail.batches[0].batch.quantity.toString()).toBe('264');
+    expect(detail.batches[0].batch.lostQuantity.toNumber()).toBe(0.125);
+    expect(detail.points[0].records[0].distributedQuantity.toString()).toBe(
+      '2.05',
+    );
+    expect(detail.points[1].records).toEqual([]);
+  });
+
+  it('distinguishes denied trip access from a missing trip within the requested organization', async () => {
+    const query = vi
+      .fn()
+      .mockResolvedValueOnce([])
+      .mockResolvedValue([{ trip: null }]);
+    const service = new OrganizerService(
+      { $queryRaw: query } as unknown as PrismaService,
+      {} as OrganizationAccessService,
+    );
+    await expect(
+      service.tripDetails(actor, 'other-org', 'trip'),
+    ).rejects.toThrow(ForbiddenException);
+    await expect(
+      service.tripDetails(actor, 'own-org', 'foreign-trip'),
+    ).rejects.toThrow(NotFoundException);
+    const admin = { ...actor, systemRole: SystemRole.ADMIN };
+    await expect(
+      service.tripDetails(admin, 'own-org', 'foreign-trip'),
+    ).rejects.toThrow(NotFoundException);
+    expect(query).toHaveBeenLastCalledWith(
+      expect.any(Array),
+      'own-org',
+      true,
+      'own-org',
+      admin.id,
+      'foreign-trip',
     );
   });
 

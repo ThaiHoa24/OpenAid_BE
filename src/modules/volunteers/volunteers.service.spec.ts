@@ -380,9 +380,9 @@ describe('VolunteersService', () => {
       const result = await service.getMyApplications(mockVolunteer.id);
 
       expect(result).toHaveLength(1);
-      expect(repository.findMyApplications).toHaveBeenCalledWith(
-        mockVolunteer.id,
-      );
+      expect(repository.findMyApplications).toHaveBeenCalledWith(mockVolunteer.id, undefined);
+      await service.getMyApplications(mockVolunteer.id, 'event-1');
+      expect(repository.findMyApplications).toHaveBeenLastCalledWith(mockVolunteer.id, 'event-1');
     });
   });
 
