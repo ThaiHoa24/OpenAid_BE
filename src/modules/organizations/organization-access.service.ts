@@ -31,13 +31,16 @@ export class OrganizationAccessService {
   }
 
   async requireEventOrganizer(userId: string, eventId: string) {
-    const event = await this.prisma.event.findUnique({
-      where: { id: eventId },
-      select: { organizationId: true },
+    const member = await this.prisma.organizationMember.findFirst({
+      where: {
+        userId,
+        role: OrganizationRole.ORGANIZER,
+        organization: { events: { some: { id: eventId } } },
+      },
+      include: { organization: true },
     });
-    if (!event) {
+    if (!member)
       throw new ForbiddenException('Event not found or inaccessible');
-    }
-    return this.requireOrganizer(userId, event.organizationId);
+    return member;
   }
 }

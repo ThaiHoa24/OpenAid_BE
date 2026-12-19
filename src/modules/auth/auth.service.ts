@@ -1,3 +1,4 @@
+import { membershipSelection, toMembership } from '../users/membership.js';
 import {
   Injectable,
   BadRequestException,
@@ -227,6 +228,10 @@ export class AuthService {
   async login(dto: LoginDto) {
     const user = await this.prisma.user.findFirst({
       where: { email: { equals: dto.email.trim(), mode: 'insensitive' } },
+      select: {
+        id: true, email: true, fullName: true, systemRole: true,
+        isActive: true, passwordHash: true, memberships: membershipSelection,
+      },
     });
 
     if (!user || !user.isActive) {
@@ -247,6 +252,7 @@ export class AuthService {
         fullName: user.fullName,
         systemRole: user.systemRole,
       },
+      memberships: user.memberships?.map(toMembership) ?? [],
       accessToken: token,
     };
   }

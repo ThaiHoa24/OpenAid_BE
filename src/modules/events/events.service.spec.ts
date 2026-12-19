@@ -49,7 +49,7 @@ describe('EventsService', () => {
       findById: vi.fn(),
       findHomeEvents: vi.fn(),
       findDiscoveryEvents: vi.fn(),
-      getDiscoveryTotals: vi.fn(),
+      getDiscoveryPledges: vi.fn(),
       findMany: vi.fn(),
       count: vi.fn(),
       create: vi.fn(),
@@ -61,6 +61,7 @@ describe('EventsService', () => {
       validateUnits: vi.fn(),
       findActiveItemTypes: vi.fn(),
       findActiveUnits: vi.fn(),
+      findEventNeeds: vi.fn(),
       findDonationNeedsByEventId: vi.fn(),
       findDonationNeedById: vi.fn(),
       createDonationNeed: vi.fn(),
@@ -74,6 +75,7 @@ describe('EventsService', () => {
     } as unknown as EventsRepository;
 
     prisma = {
+      $queryRaw: vi.fn().mockResolvedValue([]),
       $transaction: vi.fn((cb) => cb(prisma)),
       volunteerApplication: { count: vi.fn().mockResolvedValue(0) },
       donation: { count: vi.fn().mockResolvedValue(0) },
@@ -365,6 +367,7 @@ describe('EventsService', () => {
         startDate: new Date('2026-11-10'),
         category: null,
         imageUrl: ' /cover.webp ',
+        volunteerRoles: [{ quantity: 8, _count: { applications: 3 } }],
         donationNeeds: [{
           id: 'primary-need',
           targetQuantity: 100,
@@ -377,17 +380,11 @@ describe('EventsService', () => {
           { ...card, id: 'next-event', donationNeeds: [{ id: 'next-need' }] },
         ]),
       };
-      const volunteerRole = {
-        groupBy: vi.fn().mockResolvedValue([{ eventId: card.id, _sum: { quantity: 8 } }]),
-      };
-      const volunteerApplication = {
-        groupBy: vi.fn().mockResolvedValue([{ eventId: card.id, _count: { _all: 3 } }]),
-      };
       const donation = {
         groupBy: vi.fn().mockResolvedValue([{ donationNeedId: 'primary-need', _sum: { quantity: 40 } }]),
       };
       const discoveryRepository = new EventsRepository({
-        event, volunteerRole, volunteerApplication, donation,
+        event, donation,
       } as any);
       const discovery = new EventsService(discoveryRepository, prisma, organizationAccessService, transparencyRepo);
 
@@ -423,22 +420,15 @@ describe('EventsService', () => {
         orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
         select: {
           id: true, title: true, location: true, startDate: true, category: true, imageUrl: true,
+          volunteerRoles: { select: {
+            quantity: true, _count: { select: { applications: { where: { status: 'APPROVED' } } } },
+          } },
           donationNeeds: {
             orderBy: [{ createdAt: 'asc' }, { id: 'asc' }],
             take: 1,
             select: { id: true, targetQuantity: true, itemType: { select: { name: true } } },
           },
         },
-      });
-      expect(volunteerRole.groupBy).toHaveBeenCalledWith({
-        by: ['eventId'],
-        where: { eventId: { in: [card.id] } },
-        _sum: { quantity: true },
-      });
-      expect(volunteerApplication.groupBy).toHaveBeenCalledWith({
-        by: ['eventId'],
-        where: { eventId: { in: [card.id] }, status: 'APPROVED' },
-        _count: { _all: true },
       });
       expect(donation.groupBy).toHaveBeenCalledWith({
         by: ['donationNeedId'],
@@ -459,7 +449,26 @@ describe('EventsService', () => {
         status: EventStatus.PUBLISHED,
         AND: [{ category: 'health' }],
       }, 0, 13);
-      expect(repository.getDiscoveryTotals).not.toHaveBeenCalled();
+      expect(repository.getDiscoveryPledges).not.toHaveBeenCalled();
+    });
+
+    it('maps grouped progress by ID, including empty roles and needs', async () => {
+      vi.spyOn(repository, 'findById').mockResolvedValue({
+        ...sampleEvent,
+        volunteerRoles: [{ id: 'empty' }, { id: 'driver' }],
+        donationNeeds: [{ id: 'water' }, { id: 'rice' }],
+      } as any);
+      prisma.$queryRaw.mockResolvedValue([
+        { kind: 'role', id: 'driver', approved: 3 },
+        { kind: 'need', id: 'rice', received: 2.5, pledged: 4, distributed: 1.25 },
+      ]);
+      const event = await service.getEventById(sampleEvent.id);
+      expect(prisma.$queryRaw).toHaveBeenCalledTimes(1);
+      expect(event.volunteerRoles.map(row => row.approvedQuantity)).toEqual([0, 3]);
+      expect(event.donationNeeds).toEqual([
+        { id: 'water', pledgedQuantity: 0, receivedQuantity: 0, distributedQuantity: 0 },
+        { id: 'rice', pledgedQuantity: 4, receivedQuantity: 2.5, distributedQuantity: 1.25 },
+      ]);
     });
 
     it('returns event by id when found', async () => {
@@ -531,9 +540,9 @@ describe('EventsService', () => {
 
     it('returns donation needs for an existing event', async () => {
       vi.spyOn(repository, 'findById').mockResolvedValue(sampleEvent as any);
-      vi.spyOn(repository, 'findDonationNeedsByEventId').mockResolvedValue([
-        { id: 'need-1', eventId: sampleEvent.id, targetQuantity: 100 } as any,
-      ]);
+      vi.spyOn(repository, 'findEventNeeds').mockResolvedValue({
+        donationNeeds: [{ id: 'need-1', eventId: sampleEvent.id, targetQuantity: 100 } as any],
+      });
 
       const needs = await service.getDonationNeeds(sampleEvent.id);
       expect(needs).toHaveLength(1);

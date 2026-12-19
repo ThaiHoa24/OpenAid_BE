@@ -701,31 +701,35 @@ export class AiService {
   async getConversation(userId: string, conversationId: string) {
     const conversation = await this.prisma.chatConversation.findUnique({
       where: { id: conversationId, userId },
-      select: CONVERSATION_SUMMARY_SELECT,
+      select: {
+        ...CONVERSATION_SUMMARY_SELECT,
+        messages: {
+          orderBy: { createdAt: 'asc' },
+          select: { id: true, role: true, content: true, campaigns: true, feedback: true, createdAt: true },
+        },
+      },
     });
     if (!conversation) {
       throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
     }
 
-    const messages = await this.prisma.chatMessage.findMany({
-      where: { conversationId },
-      orderBy: { createdAt: 'asc' },
+    return { ...conversation, messages: conversation.messages.map((m) => this.serializeMessage(m)) };
+  }
+
+  private async loadChatUser(userId: string) {
+    const user = await this.prisma.user.findUnique({
+      where: { id: userId },
       select: {
-        id: true,
-        role: true,
-        content: true,
-        campaigns: true,
-        feedback: true,
-        createdAt: true,
+        id: true, email: true, fullName: true, systemRole: true,
+        memberships: { where: { role: 'ORGANIZER' }, select: { organizationId: true } },
       },
     });
-    return { ...conversation, messages: messages.map((m) => this.serializeMessage(m)) };
+    return { user, memberships: user?.memberships ?? [] };
   }
 
   async sendUserMessage(userId: string, dto: SendConversationMessageDto) {
     // Get user context for RBAC
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, fullName: true, systemRole: true } });
-    const memberships = await this.prisma.organizationMember.findMany({ where: { userId, role: 'ORGANIZER' }, select: { organizationId: true } });
+    const { user, memberships } = await this.loadChatUser(userId);
 
     const context: AiContext = {
       user: user ? { id: user.id, email: user.email, fullName: user.fullName, systemRole: user.systemRole } : null,
@@ -826,8 +830,7 @@ export class AiService {
     const history: ChatHistoryItemDto[] = msgs.slice(Math.max(0, userIndex - 10), userIndex).map(m => ({ role: m.role === 'USER' ? 'user' : 'model', text: m.content }));
 
     // Get user context
-    const user = await this.prisma.user.findUnique({ where: { id: userId }, select: { id: true, email: true, fullName: true, systemRole: true } });
-    const memberships = await this.prisma.organizationMember.findMany({ where: { userId, role: 'ORGANIZER' }, select: { organizationId: true } });
+    const { user, memberships } = await this.loadChatUser(userId);
     const context: AiContext = { user: user ? { id: user.id, email: user.email, fullName: user.fullName, systemRole: user.systemRole } : null, isAuthenticated: true, userRoles: { isAdmin: user?.systemRole === 'ADMIN', isOrganizer: memberships.length > 0, organizationIds: memberships.map(m => m.organizationId) } };
 
     const aiResult = await this.generateReply(userPrompt, history, context);

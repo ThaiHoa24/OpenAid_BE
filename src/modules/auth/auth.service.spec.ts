@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BadRequestException } from '@nestjs/common';
 import { JwtService } from '@nestjs/jwt';
 import { Prisma } from '@prisma/client';
+import * as bcrypt from 'bcrypt';
 import { AuthService } from './auth.service.js';
 import type { PrismaService } from '../../database/prisma.service.js';
 import type { MailService } from '../mail/mail.service.js';
@@ -27,6 +28,34 @@ describe('Registration and PostgreSQL email uniqueness', () => {
       jwt as unknown as JwtService,
       { sendOtpEmail: vi.fn() } as unknown as MailService,
     );
+  });
+
+  it('returns the memberships with login without exposing the stored hash', async () => {
+    const user = { id: 'donor', email: dto.email, fullName: dto.fullName, systemRole: 'USER' };
+    database.user.findFirst.mockResolvedValue({
+      ...user,
+      isActive: true,
+      passwordHash: await bcrypt.hash(dto.password, 4),
+      memberships: [{
+        organizationId: 'org',
+        role: 'ORGANIZER',
+        organization: { code: 'ORG', name: 'Demo', status: 'APPROVED' },
+      }],
+    });
+    await expect(service.login(dto)).resolves.toEqual({
+      user,
+      accessToken: 'test-token',
+      memberships: [{
+        organizationId: 'org',
+        role: 'ORGANIZER',
+        organizationCode: 'ORG',
+        organizationName: 'Demo',
+        organizationStatus: 'APPROVED',
+      }],
+    });
+    expect(database.user.findFirst).toHaveBeenCalledTimes(1);
+    expect(database.user.findFirst.mock.calls[0][0].select.memberships.orderBy)
+      .toEqual({ createdAt: 'desc' });
   });
 
   it('checks duplicate emails without case sensitivity before creating an account', async () => {

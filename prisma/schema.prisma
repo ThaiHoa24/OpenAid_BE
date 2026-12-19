@@ -1,7 +1,9 @@
 // Introspected from PostgreSQL openaid. UUIDs and updatedAt are managed by the database.
 // CHECK constraints, partial indexes and triggers remain in PostgreSQL; migrations are deferred.
 generator client {
-  provider = "prisma-client-js"
+  provider        = "prisma-client-js"
+  // Resolve nested reads using PostgreSQL joins instead of one round trip per relation.
+  previewFeatures = ["relationJoins"]
 }
 
 datasource db {

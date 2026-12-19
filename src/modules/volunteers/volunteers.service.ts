@@ -97,8 +97,8 @@ export class VolunteersService {
     });
   }
 
-  async getMyApplications(userId: string) {
-    return this.repository.findMyApplications(userId);
+  async getMyApplications(userId: string, eventId?: string) {
+    return this.repository.findMyApplications(userId, eventId);
   }
 
   async getEventVolunteers(actor: AuthenticatedUser, eventId: string) {

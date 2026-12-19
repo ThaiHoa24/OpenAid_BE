@@ -68,6 +68,22 @@ describe('EvidenceService (US-24 & US-25 Field Evidence & Review)', () => {
     );
   });
 
+  it('checks assignment and organizer membership before loading private evidence', async () => {
+    const event = { organization: { members: [] } };
+    prisma.trip.findUnique.mockResolvedValueOnce({ event, volunteers: [] })
+      .mockResolvedValueOnce({ event, volunteers: [{ id: 'v' }] })
+      .mockResolvedValueOnce({ event: { organization: { members: [{ id: 'm' }] } }, volunteers: [] });
+    await expect(service.getEvidenceByTrip(mockOrganizer, 'trip-1')).rejects.toMatchObject({ status: 403 });
+    expect(prisma.evidence.findMany).not.toHaveBeenCalled();
+    await expect(service.getEvidenceByTrip(mockOrganizer, 'trip-1')).resolves.toEqual([]);
+    await expect(service.getEvidenceByTrip(mockOrganizer, 'trip-1')).resolves.toEqual([]);
+    const select = prisma.trip.findUnique.mock.calls[0][0].select;
+    expect(select.volunteers.where).toEqual({ application: { userId: mockOrganizer.id } });
+    expect(select.event.select.organization.select.members.where).toEqual({
+      userId: mockOrganizer.id, role: 'ORGANIZER',
+    });
+  });
+
   it('allows assigned trip volunteer to upload evidence and logs submission', async () => {
     prisma.trip.findUnique.mockResolvedValue({
       id: 'trip-1',

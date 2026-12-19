@@ -11,7 +11,7 @@ import request from 'supertest';
 const testUrl = process.env.TEST_DATABASE_URL;
 
 describe.skipIf(!testUrl)(
-  'PostgreSQL UUID schema and account API compatibility',
+  'PostgreSQL UUID schema and API compatibility',
   () => {
     const runId = randomUUID();
     const emails = [
@@ -80,6 +80,164 @@ describe.skipIf(!testUrl)(
         await prisma?.$disconnect();
       }
     });
+
+    it('creates one trip with composite event keys when the same load is submitted twice', async () => {
+      const eventId = randomUUID();
+      const organizationId = randomUUID();
+      const itemTypeId = randomUUID();
+      const unitId = randomUUID();
+      const batchId = randomUUID();
+      const volunteers = [0, 1, 2].map((i) => ({
+        userId: randomUUID(),
+        applicationId: randomUUID(),
+        role: i === 1 ? 'LEADER' : 'MEMBER',
+      }));
+      await prisma.$transaction(async (tx) => {
+        await tx.organization.create({
+          data: {
+            id: organizationId,
+            createdById: legacyId,
+            code: runId,
+            name: 'Trip test',
+            email: emails[1],
+            status: 'APPROVED',
+            members: { create: { userId: legacyId, role: 'ORGANIZER' } },
+          },
+        });
+        await tx.event.create({
+          data: {
+            id: eventId,
+            organizationId,
+            createdById: legacyId,
+            title: 'Trip test',
+            status: 'PUBLISHED',
+            startDate: new Date(),
+            contactName: 'Organizer',
+            location: 'Da Nang',
+          },
+        });
+        const role = await tx.volunteerRole.create({
+          data: { eventId, name: 'Distribution', quantity: 3 },
+        });
+        await tx.user.createMany({
+          data: volunteers.map(({ userId }) => ({
+            id: userId,
+            fullName: 'Volunteer',
+            email: `${userId}@example.test`,
+            passwordHash: 'unused',
+          })),
+        });
+        await tx.volunteerApplication.createMany({
+          data: volunteers.map(({ userId, applicationId }) => ({
+            id: applicationId,
+            eventId,
+            userId,
+            volunteerRoleId: role.id,
+            status: 'APPROVED',
+          })),
+        });
+        await tx.itemType.create({
+          data: { id: itemTypeId, code: runId, name: 'Rice', category: 'Food' },
+        });
+        await tx.unit.create({
+          data: { id: unitId, code: runId.slice(0, 24), name: 'Kilogram' },
+        });
+        const inventory = await tx.inventory.create({
+          data: {
+            eventId,
+            itemTypeId,
+            unitId,
+            receivedQuantity: 100,
+            reservedQuantity: 100,
+          },
+        });
+        await tx.batch.create({
+          data: {
+            id: batchId,
+            batchCode: runId,
+            eventId,
+            itemTypeId,
+            unitId,
+            createdById: legacyId,
+            inventoryId: inventory.id,
+            quantity: 100,
+            status: 'READY',
+          },
+        });
+      });
+
+      try {
+        const submit = () =>
+          request(app.getHttpServer())
+            .post('/api/trips')
+            .set('Authorization', `Bearer ${token}`)
+            .send({
+              eventId,
+              batchIds: [batchId],
+              vehicle: 'Truck',
+              departurePoint: 'Warehouse',
+              departureDate: new Date().toISOString(),
+              volunteers: volunteers.map(({ applicationId, role }) => ({
+                applicationId,
+                role,
+              })),
+              points: [
+                { position: 1, name: 'Thạch Bồ', location: 'Hòa Phong' },
+                { position: 2, name: 'Cẩm Toại', location: 'Hòa Phong' },
+              ],
+            });
+        const responses = await Promise.all([submit(), submit()]);
+        expect(responses.filter((r) => r.status === 201)).toHaveLength(1);
+        // The second submission can see an already assigned batch or lose the race to claim it.
+        expect([400, 409]).toContain(
+          responses.find((r) => r.status !== 201)?.status,
+        );
+        const trip = responses.find((r) => r.status === 201)!.body.data;
+        expect(trip).toMatchObject({
+          eventId,
+          status: 'SCHEDULED',
+          batches: [{ eventId, batchId }],
+          points: [{ position: 1 }, { position: 2 }],
+        });
+        expect(trip.volunteers).toHaveLength(3);
+        expect(trip.volunteers).toEqual(
+          expect.arrayContaining(
+            volunteers.map(({ applicationId, role }) =>
+              expect.objectContaining({ eventId, applicationId, role }),
+            ),
+          ),
+        );
+        expect(await prisma.trip.count({ where: { eventId } })).toBe(1);
+        expect(
+          await prisma.batch.findUniqueOrThrow({ where: { id: batchId } }),
+        ).toMatchObject({ status: 'ASSIGNED' });
+        expect(
+          await prisma.transparencyLog.count({
+            where: { eventId, entityId: trip.id, action: 'TRIP_CREATED' },
+          }),
+        ).toBe(1);
+      } finally {
+        await prisma.$transaction([
+          prisma.transparencyLog.deleteMany({ where: { eventId } }),
+          prisma.distributionPoint.deleteMany({ where: { trip: { eventId } } }),
+          prisma.tripVolunteer.deleteMany({ where: { eventId } }),
+          prisma.tripBatch.deleteMany({ where: { eventId } }),
+          prisma.trip.deleteMany({ where: { eventId } }),
+          prisma.batch.delete({ where: { id: batchId } }),
+          prisma.inventory.deleteMany({ where: { eventId } }),
+          prisma.itemType.delete({ where: { id: itemTypeId } }),
+          prisma.unit.delete({ where: { id: unitId } }),
+          prisma.volunteerApplication.deleteMany({ where: { eventId } }),
+          prisma.volunteerRole.deleteMany({ where: { eventId } }),
+          prisma.event.delete({ where: { id: eventId } }),
+          prisma.organizationMember.deleteMany({ where: { organizationId } }),
+          prisma.organization.delete({ where: { id: organizationId } }),
+          prisma.user.deleteMany({
+            where: { id: { in: volunteers.map((v) => v.userId) } },
+          }),
+        ]);
+      }
+    }, 30000);
 
     it('registers, logs in, reads and updates a profile with database-generated UUIDs and timestamps', async () => {
       const registration = await request(app.getHttpServer())

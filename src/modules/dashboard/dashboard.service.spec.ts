@@ -38,6 +38,21 @@ describe('DashboardService (OA-S5-05 Event Dashboard & Progress Analytics)', () 
 
   const mockEvent = {
     id: mockEventId,
+    organizationId: 'organization-1',
+    _count: { donations: 5, batches: 2, trips: 1, volunteerApplications: 4 },
+    inventory: [
+      {
+        itemTypeId: mockItemTypeId,
+        unitId: mockUnitId,
+        itemType: { name: 'Gạo ST25' },
+        unit: { name: 'Bao 10kg' },
+        receivedQuantity: new Prisma.Decimal(30),
+        availableQuantity: new Prisma.Decimal(10),
+        reservedQuantity: new Prisma.Decimal(20),
+        distributedQuantity: new Prisma.Decimal(15),
+        lostQuantity: new Prisma.Decimal(0),
+      },
+    ],
     title: 'Cứu trợ lũ lụt miền Trung',
     status: EventStatus.PUBLISHED,
     organization: { name: 'Hội Chữ Thập Đỏ' },
@@ -65,69 +80,43 @@ describe('DashboardService (OA-S5-05 Event Dashboard & Progress Analytics)', () 
       event: {
         findUnique: vi.fn(),
       },
+      batch: { findMany: vi.fn() },
+      trip: { findMany: vi.fn() },
+      evidence: { count: vi.fn().mockResolvedValue(3) },
       donation: {
-        count: vi.fn().mockResolvedValue(5),
-        findMany: vi.fn().mockResolvedValue([
+        findMany: vi.fn(),
+        groupBy: vi.fn().mockResolvedValue([
           {
             itemTypeId: mockItemTypeId,
             unitId: mockUnitId,
-            quantity: new Prisma.Decimal(20),
-            status: DonationStatus.PENDING, // Pledged: 20
-          },
-          {
-            itemTypeId: mockItemTypeId,
-            unitId: mockUnitId,
-            quantity: new Prisma.Decimal(30),
-            status: DonationStatus.RECEIVED,
+            _sum: { quantity: new Prisma.Decimal(20) },
+            _count: { _all: 2 },
           },
         ]),
       },
-      batch: {
-        count: vi.fn().mockResolvedValue(2),
-      },
-      trip: {
-        count: vi.fn().mockResolvedValue(1),
-      },
       volunteerApplication: {
-        count: vi.fn().mockResolvedValue(4),
-        findMany: vi.fn().mockResolvedValue([
+        groupBy: vi.fn().mockResolvedValue([
           {
             volunteerRoleId: mockRoleId,
             status: VolunteerApplicationStatus.APPROVED,
-          },
-          {
-            volunteerRoleId: mockRoleId,
-            status: VolunteerApplicationStatus.APPROVED,
+            _count: { _all: 2 },
           },
           {
             volunteerRoleId: mockRoleId,
             status: VolunteerApplicationStatus.PENDING,
+            _count: { _all: 1 },
           },
           {
             volunteerRoleId: mockRoleId,
             status: VolunteerApplicationStatus.REJECTED,
-          },
-        ]),
-      },
-      inventory: {
-        findMany: vi.fn().mockResolvedValue([
-          {
-            itemTypeId: mockItemTypeId,
-            unitId: mockUnitId,
-            itemType: { name: 'Gạo ST25' },
-            unit: { name: 'Bao 10kg' },
-            receivedQuantity: new Prisma.Decimal(30),
-            availableQuantity: new Prisma.Decimal(10),
-            reservedQuantity: new Prisma.Decimal(20),
-            distributedQuantity: new Prisma.Decimal(15),
-            lostQuantity: new Prisma.Decimal(0),
+            _count: { _all: 1 },
           },
         ]),
       },
     } as unknown as PrismaService;
 
     orgAccess = {
-      requireEventOrganizer: vi.fn(),
+      requireOrganizer: vi.fn(),
     } as unknown as OrganizationAccessService;
 
     service = new DashboardService(prisma, orgAccess);
@@ -143,7 +132,7 @@ describe('DashboardService (OA-S5-05 Event Dashboard & Progress Analytics)', () 
 
   it('throws ForbiddenException if non-admin is not an organizer of the event', async () => {
     vi.mocked(prisma.event.findUnique).mockResolvedValue(mockEvent as any);
-    vi.mocked(orgAccess.requireEventOrganizer).mockRejectedValue(
+    vi.mocked(orgAccess.requireOrganizer).mockRejectedValue(
       new ForbiddenException('Not organizer'),
     );
 
@@ -162,6 +151,14 @@ describe('DashboardService (OA-S5-05 Event Dashboard & Progress Analytics)', () 
     expect(result.organizationName).toBe('Hội Chữ Thập Đỏ');
 
     // Stats count
+    expect(prisma.donation.groupBy).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { eventId: mockEventId, status: 'PENDING' },
+      }),
+    );
+    expect(result.stats.pendingDonationsCount).toBe(2);
+    expect(result.stats.pendingApplicationsCount).toBe(1);
+    expect(result.stats.pendingEvidencesCount).toBe(3);
     expect(result.stats.donationsCount).toBe(5);
     expect(result.stats.batchesCount).toBe(2);
     expect(result.stats.tripsCount).toBe(1);
@@ -203,38 +200,27 @@ describe('DashboardService (OA-S5-05 Event Dashboard & Progress Analytics)', () 
       organization: { name: 'Hội Chữ Thập Đỏ', code: 'HCTD-01' },
       createdBy: { id: 'org-1', fullName: 'Organizer', email: 'org@test.com' },
     });
-    vi.mocked(prisma.donation.findMany)
-      .mockResolvedValueOnce([
-        {
-          itemTypeId: mockItemTypeId,
-          unitId: mockUnitId,
-          quantity: new Prisma.Decimal(30),
-          status: DonationStatus.RECEIVED,
-        },
-      ] as any)
-      .mockResolvedValueOnce([
-        {
-          trackingId: 'DON-2026-7K3Q9X',
-          donor: { fullName: 'Nhà hảo tâm A', email: 'a@test.com' },
-          itemType: { name: 'Gạo ST25' },
-          unit: { name: 'Bao 10kg' },
-          quantity: new Prisma.Decimal(30),
-          receivedQuantity: new Prisma.Decimal(30),
-          status: DonationStatus.RECEIVED,
-          batch: { batchCode: 'BAT-01', status: 'ASSIGNED' },
-          photoUrl: null,
-          createdAt: new Date('2026-11-02T08:00:00Z'),
-          receivedAt: new Date('2026-11-03T08:00:00Z'),
-        },
-      ] as any);
+    vi.mocked(prisma.donation.findMany).mockResolvedValueOnce([
+      {
+        trackingId: 'DON-2026-7K3Q9X',
+        donor: { fullName: 'Nhà hảo tâm A', email: 'a@test.com' },
+        itemType: { name: 'Gạo ST25' },
+        unit: { name: 'Bao 10kg' },
+        quantity: new Prisma.Decimal(30),
+        receivedQuantity: new Prisma.Decimal(30),
+        status: DonationStatus.RECEIVED,
+        batch: { batchCode: 'BAT-01', status: 'ASSIGNED' },
+        photoUrl: null,
+        createdAt: new Date('2026-11-02T08:00:00Z'),
+        receivedAt: new Date('2026-11-03T08:00:00Z'),
+      },
+    ] as any);
     (prisma.batch as any).findMany = vi.fn().mockResolvedValue([]);
     (prisma.trip as any).findMany = vi.fn().mockResolvedValue([]);
     (prisma as any).distributionRecord = {
       findMany: vi.fn().mockResolvedValue([]),
     };
-    (prisma as any).evidence = {
-      findMany: vi.fn().mockResolvedValue([]),
-    };
+    (prisma.evidence as any).findMany = vi.fn().mockResolvedValue([]);
 
     const csvReport = await service.exportEventReport(
       mockAdmin,
