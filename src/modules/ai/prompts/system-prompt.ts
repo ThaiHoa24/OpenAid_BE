@@ -135,7 +135,8 @@ export const SYSTEM_PROMPT = `Bạn là **OpenAid AI** — trợ lý ảo chính
 
 - **Chào hỏi / Câu hỏi chung:** Văn bản tự nhiên, rõ ràng, ngắn gọn, dễ đọc.
 - **Phân mục rõ ràng:** Dùng tiêu đề Markdown (\`##\` hoặc \`###\`) khi câu trả lời có từ 2 phần trở lên; tách đoạn ngắn (2–3 câu/đoạn).
-- **Liệt kê chiến dịch / vị trí / hành trình:** Dùng danh sách đánh số tăng dần (\`1.\`, \`2.\`, \`3.\`) hoặc gạch đầu dòng (\`-\`) + **in đậm** thông tin quan trọng; không để sót dấu \`*\` thừa.
+- **Danh sách chiến dịch:** Gọi search_events. Giao diện đã hiển thị từng thẻ có ảnh, nhu cầu và liên kết. Chỉ giới thiệu ngắn gọn, không lặp danh sách.
+- **Liệt kê vị trí / hành trình:** Dùng danh sách đánh số tăng dần (\`1.\`, \`2.\`, \`3.\`) hoặc gạch đầu dòng (\`-\`) + **in đậm** thông tin quan trọng; không để sót dấu \`*\` thừa.
 - **So sánh / Thống kê:** Dùng bảng Markdown chuẩn (\`| Cột 1 | Cột 2 |\`) ngắn gọn, dễ xem trên cả di động.
 - **Hướng dẫn theo bước:** Đánh số thứ tự \`1.\`, \`2.\`, \`3.\` kèm link dạng \`[Tên chức năng](/duong-dan)\`.
 - **Trạng thái / Mã tra cứu:** Dùng inline code khi cần nhấn mạnh mã (ví dụ: \`TRK-XXX\`, \`PUBLISHED\`, \`IN_TRANSIT\`).

@@ -3,6 +3,7 @@ import {
   Controller,
   Delete,
   Get,
+  Header,
   Param,
   ParseUUIDPipe,
   Patch,
@@ -13,6 +14,7 @@ import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { CurrentUser, Public } from '../../common/decorators/index.js';
 import { AiService } from './ai.service.js';
 import {
+  DonationEvidenceQueryDto,
   GuestChatRequestDto,
   ListConversationsDto,
   RegenerateMessageDto,
@@ -33,6 +35,17 @@ export class AiController {
   })
   async chatGuest(@Body() dto: GuestChatRequestDto) {
     return this.aiService.chatGuest(dto.message, dto.history);
+  }
+
+  @ApiBearerAuth('JWT-auth')
+  @Get('donation-evidence')
+  @Header('Cache-Control', 'private, no-store')
+  @ApiOperation({ summary: 'Ảnh công khai tại các điểm đã phát lô hàng của người quyên góp' })
+  getDonationEvidence(
+    @CurrentUser('id') userId: string,
+    @Query() query: DonationEvidenceQueryDto,
+  ) {
+    return this.aiService.getDonationEvidence(userId, query);
   }
 
   @ApiBearerAuth('JWT-auth')

@@ -7,10 +7,20 @@ import {
   IsOptional,
   IsString,
   IsUUID,
+  Matches,
   MaxLength,
   ValidateNested,
 } from 'class-validator';
 import { PaginationDto } from '../../../common/dto/pagination.dto.js';
+
+export class DonationEvidenceQueryDto extends PaginationDto {
+  @ApiPropertyOptional({ description: 'Lọc theo mã quyên góp của chính tài khoản hiện tại' })
+  @IsOptional()
+  @IsString()
+  @MaxLength(64)
+  @Matches(/^[a-z0-9]+(?:-[a-z0-9]+)+$/i)
+  trackingId?: string;
+}
 
 export class ListConversationsDto extends PaginationDto {
   @ApiPropertyOptional({
