@@ -43,7 +43,16 @@ import {
   TransparencyTools,
   NavigationTools,
 } from './tools/index.js';
+import {
+  appendCampaignCards,
+  asksForEvidence,
+  normalizeQuestion,
+  plainCampaignSearch,
+  requestedTrackingId,
+  type DonationEvidenceRequest,
+} from './chat-cards.js';
 import type {
+  DonationEvidenceQueryDto,
   ChatHistoryItemDto,
   ListConversationsDto,
   SendConversationMessageDto,
@@ -61,6 +70,8 @@ export interface CampaignRecommendationPayload {
   status: 'Đang diễn ra' | 'Sắp diễn ra' | 'Cần hỗ trợ gấp' | 'Đã kết thúc' | 'Đã huỷ';
   category: string;
   summary: string;
+  organization?: string;
+  needs?: Array<{ item: string; unit: string; remaining: number }>;
   href: string;
   imageUrl?: string;
   volunteerHref?: string;
@@ -84,8 +95,44 @@ export interface AiContext {
   };
 }
 
-function formatDateVi(date: Date): string {
-  return date.toLocaleDateString('vi-VN', { day: '2-digit', month: '2-digit', year: 'numeric' });
+export interface ChatReply {
+  reply: string;
+  campaigns: CampaignRecommendationPayload[];
+  usedTools: string[];
+  donationEvidence?: DonationEvidenceRequest;
+}
+
+function evidenceReply(context: AiContext, trackingId?: string): ChatReply {
+  if (!context.isAuthenticated || !context.user) {
+    return {
+      reply: 'Bạn hãy [đăng nhập](/login) để xem ảnh minh chứng cho các khoản quyên góp của mình.' +
+        (trackingId ? ` Bạn cũng có thể [tra cứu mã ${trackingId}](/track/${trackingId}).` : ''),
+      campaigns: [],
+      usedTools: [],
+    };
+  }
+  return {
+    reply: trackingId ? `Ảnh minh chứng cho mã **${trackingId}**` : 'Ảnh minh chứng cho các khoản quyên góp của bạn',
+    campaigns: [],
+    donationEvidence: trackingId ? { trackingId } : {},
+    usedTools: ['show_my_donation_evidence'],
+  };
+}
+
+function campaignReply(campaigns: CampaignRecommendationPayload[], usedTools: string[], total?: number): ChatReply {
+  const count = total && total > campaigns.length ? `${campaigns.length} trong số ${total}` : campaigns.length;
+  return {
+    reply: campaigns.length ? `Tìm thấy **${count} chiến dịch** phù hợp.` : 'Chưa tìm thấy chiến dịch phù hợp. Bạn có thể [xem tất cả chiến dịch](/events).',
+    campaigns,
+    usedTools,
+  };
+}
+
+// Preserve existing JSON arrays. For a live gallery, persist only the query,
+// never photo URLs or moderation decisions that could be revoked later.
+function messageCards(result: ChatReply) {
+  if (result.donationEvidence) return { donationEvidence: { ...result.donationEvidence } };
+  return result.campaigns.length ? result.campaigns as unknown as Prisma.InputJsonValue : Prisma.JsonNull;
 }
 
 function makeConversationTitle(input: string): string {
@@ -94,7 +141,6 @@ function makeConversationTitle(input: string): string {
   return `${cleaned.slice(0, 50).trim()}...`;
 }
 
-const ACCENT_VARIANTS: Array<'forest' | 'amber' | 'mint'> = ['forest', 'amber', 'mint'];
 const CONVERSATION_SUMMARY_SELECT = {
   id: true,
   title: true,
@@ -187,6 +233,7 @@ export class AiService {
             category: { type: Type.STRING, description: 'Lọc theo danh mục (Cứu trợ khẩn cấp, Giáo dục, Y tế, v.v.)' },
             status: { type: Type.STRING, description: 'Trạng thái: PUBLISHED, CLOSED, ALL (Organizer/Admin)' },
             itemTypeId: { type: Type.STRING, description: 'Lọc Event có nhu cầu ItemType này' },
+            ongoing: { type: Type.BOOLEAN, description: 'Chỉ chiến dịch đang diễn ra tại thời điểm hiện tại.' },
             from: { type: Type.STRING, description: 'startDate >= từ ngày (ISO)' },
             to: { type: Type.STRING, description: 'startDate <= đến ngày (ISO)' },
             skip: { type: Type.INTEGER, description: 'Pagination skip' },
@@ -213,7 +260,12 @@ export class AiService {
         },
       },
 
-      // Donations (3 tools)
+      // Donations
+      {
+        name: 'show_my_donation_evidence',
+        description: 'Hiển thị thư viện ảnh minh chứng bàn giao các khoản quyên góp của chính người dùng. Chỉ dùng khi muốn xem hình, không dùng cho hướng dẫn đăng ảnh.',
+        parameters: { type: Type.OBJECT, properties: {} },
+      },
       {
         name: 'get_my_donations',
         description: 'Lấy lịch sử quyên góp của user hiện tại (cần đăng nhập). Trả về trackingId, status, event, batch, link tra cứu. userId được tự động điền từ auth context.',
@@ -399,7 +451,17 @@ export class AiService {
     message: string,
     history: ChatHistoryItemDto[] = [],
     context: AiContext,
-  ): Promise<{ reply: string; campaigns: CampaignRecommendationPayload[]; usedTools: string[] }> {
+  ): Promise<ChatReply> {
+    if (asksForEvidence(message)) return evidenceReply(context, requestedTrackingId(message));
+
+    const search = plainCampaignSearch(message);
+    if (search) {
+      const { events, count } = await this.eventsTools.searchEvents(search, context.user ?? null);
+      const cards: CampaignRecommendationPayload[] = [];
+      appendCampaignCards(events, cards);
+      return campaignReply(cards, ['search_events'], count);
+    }
+
     if (!this.ai) {
       throw new ServiceUnavailableException('GEMINI_API_KEY chưa được cấu hình. Vui lòng thêm vào OpenAid_BE/.env');
     }
@@ -434,6 +496,10 @@ export class AiService {
         const functionCalls = response.functionCalls;
         if (!functionCalls || functionCalls.length === 0) break;
 
+        if (functionCalls.some((call) => call.name === 'show_my_donation_evidence')) {
+          return evidenceReply(context, requestedTrackingId(message));
+        }
+
         const modelContent = response.candidates?.[0]?.content;
         if (modelContent) contents.push(modelContent as unknown as Record<string, unknown>);
 
@@ -444,10 +510,21 @@ export class AiService {
             usedTools.push(toolName);
 
             const args = this.enrichArgsWithContext(toolArgs, context, toolName);
+            if (toolName === 'search_events' && normalizeQuestion(message).includes('dang dien ra')) {
+              args.ongoing = true;
+            }
             const result = await this.executeTool(toolName, args, context, collectedCampaigns);
             return { functionResponse: { name: toolName, response: { result } } };
           }),
         );
+
+        // Cards already contain the list. Do not ask Gemini to enumerate it a second time.
+        if (collectedCampaigns.length && usedTools.every((name) => name === 'search_events') &&
+          /\b(liet ke|hien thi|danh sach|tim|cho (toi|minh) xem|cac chien dich|chien dich nao|dang dien ra|dang phat dong)\b/.test(normalizeQuestion(message)) &&
+          !/\b(so sanh|phan tich|thong ke|bao nhieu|nhat|vi sao|tai sao|nen|xep hang)\b/.test(normalizeQuestion(message))) {
+          const total = toolResponses.length === 1 ? toolResponses[0].functionResponse.response.result.count : undefined;
+          return campaignReply(collectedCampaigns, usedTools, total);
+        }
 
         contents.push({ role: 'user', parts: toolResponses });
         response = await this.ai.models.generateContent({
@@ -505,7 +582,7 @@ export class AiService {
       instruction += `Đối với dữ liệu THỜI GIAN THỰC (chiến dịch đang mở, trackingId, lịch sử cá nhân) -> BẮT BUỘC gọi Function Calling.\n`;
     }
 
-    instruction += `\nQUY TẮC TRÌNH BÀY DANH SÁCH CHIẾN DỊCH:\n- Luôn đánh số thứ tự tăng dần chuẩn xác (1., 2., 3., ...), không lặp lại số 1.\n- Giao diện sẽ tự hiển thị thẻ trực quan có ảnh & nút đăng ký cho các chiến dịch trả về từ tool, nên phần chữ chỉ cần tóm tắt súc tích, rõ ý, tránh lặp lại dài dòng.\n- Trình bày Markdown sạch sẽ, không để ký tự thừa.\n`;
+    instruction += '\nKhi người dùng muốn xem ảnh minh chứng quyên góp của họ, gọi show_my_donation_evidence. Không tạo liên kết ảnh. Các kết quả search_events có thẻ riêng trên giao diện. Chỉ viết một câu giới thiệu ngắn, không liệt kê lại chiến dịch. Nếu được yêu cầu phân tích, chỉ bổ sung nhận xét cần thiết.\n';
 
     return instruction;
   }
@@ -542,16 +619,13 @@ export class AiService {
         // Events
         case 'search_events': {
           const res = await this.eventsTools.searchEvents(args as any, context.user ?? null);
-          const ids = Array.isArray(res?.events)
-            ? res.events.map((e: any) => e?.id).filter((id: unknown): id is string => typeof id === 'string')
-            : [];
-          await this.collectCampaignCardsByEventIds(ids, collectedCampaigns);
+          appendCampaignCards(res.events, collectedCampaigns);
           return res;
         }
         case 'get_event_detail': {
           const res = await this.eventsTools.getEventDetail(args as any, context.user ?? null);
           const id = res?.event?.id ?? res?.id ?? (typeof args.eventId === 'string' ? args.eventId : null);
-          if (id) await this.collectCampaignCardsByEventIds([id], collectedCampaigns);
+          if (id) await this.collectCampaignCardsByEventIds([id], collectedCampaigns, context);
           return res;
         }
         case 'get_event_status':
@@ -579,7 +653,7 @@ export class AiService {
           const ids = list
             .map((item: any) => item?.event?.id ?? item?.eventId)
             .filter((id: unknown): id is string => typeof id === 'string');
-          await this.collectCampaignCardsByEventIds(ids, collectedCampaigns);
+          await this.collectCampaignCardsByEventIds(ids, collectedCampaigns, context);
           return res;
         }
         case 'get_my_volunteer_applications':
@@ -636,7 +710,7 @@ export class AiService {
     if (context.isAuthenticated && context.user) {
       const tName = toolName || '';
       const needsUserId = tName.startsWith('get_my_') || ['get_my_donations', 'get_my_volunteer_applications', 'get_my_organizations'].includes(tName);
-      if (needsUserId && !enriched.userId) {
+      if (needsUserId) {
         enriched.userId = context.user.id;
         this.logger.debug(`Injected userId ${context.user.id} for tool ${tName}`);
       }
@@ -665,6 +739,10 @@ export class AiService {
   // ============================================
   // Conversation Management (Existing)
   // ============================================
+
+  getDonationEvidence(userId: string, query: DonationEvidenceQueryDto) {
+    return this.donationTools.getDonationEvidence(userId, query);
+  }
 
   async chatGuest(message: string, history: ChatHistoryItemDto[] = []) {
     const context: AiContext = { user: null, isAuthenticated: false, userRoles: { isAdmin: false, isOrganizer: false, organizationIds: [] } };
@@ -747,10 +825,10 @@ export class AiService {
     if (conversationId) {
       const existing = await this.prisma.chatConversation.findFirst({
         where: { id: conversationId, userId },
-        include: { messages: { orderBy: { createdAt: 'asc' }, take: 20 } },
+        include: { messages: { orderBy: { createdAt: 'desc' }, take: 10 } },
       });
       if (!existing) throw new NotFoundException('Không tìm thấy cuộc trò chuyện.');
-      history = existing.messages.slice(-10).map(m => ({ role: m.role === 'USER' ? 'user' : 'model', text: m.content }));
+      history = existing.messages.reverse().map((m) => this.historyMessage(m));
     } else {
       const created = await this.prisma.chatConversation.create({
         data: { userId, title: makeConversationTitle(dto.message) },
@@ -769,7 +847,7 @@ export class AiService {
         conversationId,
         role: 'ASSISTANT',
         content: aiResult.reply,
-        campaigns: aiResult.campaigns.length > 0 ? (aiResult.campaigns as unknown as Prisma.InputJsonValue) : Prisma.JsonNull,
+        campaigns: messageCards(aiResult),
       },
     });
 
@@ -827,7 +905,7 @@ export class AiService {
     if (userIndex === -1) throw new BadRequestException('Không tìm thấy câu hỏi để tạo lại.');
 
     const userPrompt = msgs[userIndex].content;
-    const history: ChatHistoryItemDto[] = msgs.slice(Math.max(0, userIndex - 10), userIndex).map(m => ({ role: m.role === 'USER' ? 'user' : 'model', text: m.content }));
+    const history: ChatHistoryItemDto[] = msgs.slice(Math.max(0, userIndex - 10), userIndex).map((m) => this.historyMessage(m));
 
     // Get user context
     const { user, memberships } = await this.loadChatUser(userId);
@@ -837,9 +915,9 @@ export class AiService {
 
     let savedAssistant;
     if (targetIndex !== -1) {
-      savedAssistant = await this.prisma.chatMessage.update({ where: { id: msgs[targetIndex].id }, data: { content: aiResult.reply, campaigns: aiResult.campaigns.length > 0 ? (aiResult.campaigns as unknown as Prisma.InputJsonValue) : Prisma.JsonNull, feedback: null } });
+      savedAssistant = await this.prisma.chatMessage.update({ where: { id: msgs[targetIndex].id }, data: { content: aiResult.reply, campaigns: messageCards(aiResult), feedback: null } });
     } else {
-      savedAssistant = await this.prisma.chatMessage.create({ data: { conversationId, role: 'ASSISTANT', content: aiResult.reply, campaigns: aiResult.campaigns.length > 0 ? (aiResult.campaigns as unknown as Prisma.InputJsonValue) : Prisma.JsonNull } });
+      savedAssistant = await this.prisma.chatMessage.create({ data: { conversationId, role: 'ASSISTANT', content: aiResult.reply, campaigns: messageCards(aiResult) } });
     }
 
     const updated = await this.prisma.chatConversation.update({
@@ -857,122 +935,20 @@ export class AiService {
   private async collectCampaignCardsByEventIds(
     eventIds: string[],
     collectedCampaigns: CampaignRecommendationPayload[],
-  ): Promise<void> {
-    const uniqueNewIds = Array.from(new Set(eventIds))
-      .filter((id) => !collectedCampaigns.some((c) => c.id === id))
-      .slice(0, Math.max(0, 6 - collectedCampaigns.length));
+    context: AiContext,
+  ) {
+    const ids = [...new Set(eventIds)].filter((id) => !collectedCampaigns.some((c) => c.id === id)).slice(0, 20);
+    if (!ids.length) return;
+    const { events } = await this.eventsTools.searchEvents({ take: ids.length }, context.user ?? null, ids);
+    events.sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id));
+    appendCampaignCards(events, collectedCampaigns);
+  }
 
-    if (uniqueNewIds.length === 0) return;
-
-    const events = await this.prisma.event.findMany({
-      where: { id: { in: uniqueNewIds } },
-      select: {
-        id: true,
-        title: true,
-        description: true,
-        location: true,
-        category: true,
-        imageUrl: true,
-        startDate: true,
-        endDate: true,
-        status: true,
-        organization: { select: { name: true } },
-        donationNeeds: {
-          select: {
-            targetQuantity: true,
-            itemType: { select: { name: true } },
-            unit: { select: { name: true } },
-            donations: {
-              where: { status: { in: ['RECEIVED', 'IN_BATCH', 'DISTRIBUTED'] } },
-              select: { receivedQuantity: true },
-            },
-          },
-        },
-        volunteerRoles: {
-          select: {
-            name: true,
-            description: true,
-            quantity: true,
-            _count: {
-              select: {
-                applications: { where: { status: 'APPROVED' } },
-              },
-            },
-          },
-        },
-      },
-    });
-
-    // Preserve original tool result order
-    const byId = new Map(events.map((e) => [e.id, e]));
-    const now = new Date();
-
-    for (const id of uniqueNewIds) {
-      const ev = byId.get(id);
-      if (!ev) continue;
-
-      const needs = ev.donationNeeds.map((n) => {
-        const target = Number(n.targetQuantity);
-        const received = n.donations.reduce((sum, d) => sum + Number(d.receivedQuantity), 0);
-        return {
-          item: n.itemType.name,
-          unit: n.unit.name,
-          target,
-          received,
-          remaining: Math.max(0, target - received),
-        };
-      });
-
-      const totalTarget = needs.reduce((s, n) => s + n.target, 0);
-      const totalReceived = needs.reduce((s, n) => s + n.received, 0);
-      const fillRatio = totalTarget > 0 ? totalReceived / totalTarget : 1;
-
-      let status: CampaignRecommendationPayload['status'] = 'Đang diễn ra';
-      if (ev.status === 'CLOSED') status = 'Đã kết thúc';
-      else if (ev.status === 'CANCELLED') status = 'Đã huỷ';
-      else if (ev.startDate > now) status = 'Sắp diễn ra';
-      else if (fillRatio < 0.4) status = 'Cần hỗ trợ gấp';
-
-      const dateRange = ev.endDate
-        ? `${formatDateVi(ev.startDate)} - ${formatDateVi(ev.endDate)}`
-        : `Từ ${formatDateVi(ev.startDate)}`;
-
-      const imageUrl = ev.imageUrl?.trim() || undefined;
-
-      const volunteerRoles = ev.volunteerRoles.map((r) => ({
-        name: r.name,
-        description: r.description?.trim() || undefined,
-        remainingSlots: Math.max(0, r.quantity - r._count.applications),
-      }));
-
-      const topNeedsText = needs
-        .filter((n) => n.remaining > 0)
-        .slice(0, 2)
-        .map((n) => `${n.item} (thiếu ${n.remaining} ${n.unit})`)
-        .join(', ');
-
-      const summary =
-        ev.description?.trim() ||
-        (topNeedsText ? `Đang cần bổ sung: ${topNeedsText}.` : `Tổ chức bởi ${ev.organization.name}.`);
-
-      const idx = collectedCampaigns.length;
-      collectedCampaigns.push({
-        id: ev.id,
-        title: ev.title,
-        location: ev.location,
-        dateRange,
-        status,
-        category: ev.category || 'Cứu trợ hiện vật',
-        summary,
-        href: `/events/${ev.id}`,
-        imageUrl,
-        volunteerHref: `/volunteer/apply/${ev.id}`,
-        donateHref: `/donate/${ev.id}`,
-        volunteerRoles: volunteerRoles.length > 0 ? volunteerRoles : undefined,
-        accentVariant: ACCENT_VARIANTS[idx % ACCENT_VARIANTS.length],
-        isSampleData: false,
-      });
-    }
+  // Keep numbered follow-up questions meaningful without repeating the list in the UI.
+  private historyMessage(m: { role: string; content: string; campaigns: Prisma.JsonValue | null }): ChatHistoryItemDto {
+    const cards = Array.isArray(m.campaigns) ? m.campaigns as unknown as CampaignRecommendationPayload[] : [];
+    const lines = cards.map((card, index) => `${index + 1}. ${card.title} (${card.id})`);
+    return { role: m.role === 'USER' ? 'user' : 'model', text: [m.content, ...lines].join('\n') };
   }
 
   // ============================================
@@ -981,7 +957,17 @@ export class AiService {
 
   private serializeMessage(m: { id: string; role: string; content: string; campaigns: Prisma.JsonValue | null; feedback: string | null; createdAt: Date }) {
     const campaigns = Array.isArray(m.campaigns) ? (m.campaigns as unknown as CampaignRecommendationPayload[]) : undefined;
-    return { id: m.id, role: m.role === 'USER' ? 'user' : 'assistant', content: m.content, createdAt: m.createdAt.toISOString(), feedback: m.feedback === 'LIKE' ? 'like' : m.feedback === 'DISLIKE' ? 'dislike' : null, campaigns: campaigns?.length ? campaigns : undefined };
+    const donationEvidence = m.campaigns && typeof m.campaigns === 'object' && !Array.isArray(m.campaigns)
+      ? m.campaigns.donationEvidence as DonationEvidenceRequest | undefined : undefined;
+    return {
+      id: m.id,
+      role: m.role === 'USER' ? 'user' : 'assistant',
+      content: m.content,
+      createdAt: m.createdAt.toISOString(),
+      feedback: m.feedback === 'LIKE' ? 'like' : m.feedback === 'DISLIKE' ? 'dislike' : null,
+      campaigns: campaigns?.length ? campaigns : undefined,
+      donationEvidence,
+    };
   }
 
 }

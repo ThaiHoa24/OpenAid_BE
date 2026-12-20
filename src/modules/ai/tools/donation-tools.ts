@@ -6,6 +6,7 @@ import { Prisma, DonationStatus } from '@prisma/client';
 import { PrismaService } from '../../../database/prisma.service.js';
 import type { AuthenticatedUser } from '../../../common/types/authenticated-user.js';
 import { OrganizationAccessService } from '../../organizations/organization-access.service.js';
+import type { DonationEvidenceQueryDto } from '../dto/chat.dto.js';
 
 export interface GetMyDonationsArgs {
   userId: string; // Lấy từ authenticated user
@@ -28,6 +29,68 @@ export class DonationTools {
     private readonly prisma: PrismaService,
     private readonly orgAccess: OrganizationAccessService,
   ) {}
+
+  async getDonationEvidence(donorId: string, query: DonationEvidenceQueryDto) {
+    const take = Math.min(query.take, 10);
+    const published = { reviewStatus: 'APPROVED', privacyConfirmed: true } as const;
+    // One handover can cover several batches. Its photo is anchored to just one
+    // record, so match the point through this batch's own distribution record.
+    const delivered = {
+      distributedQuantity: { gt: 0 },
+      point: { evidence: { some: published } },
+    } satisfies Prisma.DistributionRecordWhereInput;
+    const donations = await this.prisma.donation.findMany({
+      relationLoadStrategy: 'join',
+      where: {
+        donorId,
+        trackingId: query.trackingId?.toUpperCase(),
+        batch: { assignments: { some: { records: { some: delivered } } } },
+      },
+      orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+      skip: query.skip,
+      take: take + 1,
+      select: {
+        trackingId: true,
+        quantity: true,
+        itemType: { select: { name: true } },
+        unit: { select: { name: true } },
+        event: { select: { title: true } },
+        batch: { select: {
+          batchCode: true,
+          assignments: { select: {
+            trip: { select: { tripCode: true } },
+            records: {
+              where: delivered,
+              select: { point: { select: {
+                name: true,
+                evidence: {
+                  where: published,
+                  orderBy: [{ uploadedAt: 'desc' }, { id: 'desc' }],
+                  select: { id: true, imageUrl: true, caption: true, uploadedAt: true },
+                },
+              } } },
+            },
+          } },
+        } },
+      },
+    });
+
+    const items = donations.slice(0, take).map((donation) => ({
+      trackingId: donation.trackingId,
+      eventTitle: donation.event.title,
+      item: `${Number(donation.quantity).toLocaleString('vi-VN')} ${donation.unit.name} ${donation.itemType.name}`,
+      batchCode: donation.batch!.batchCode,
+      photos: donation.batch!.assignments.flatMap(({ trip, records }) =>
+        records.flatMap(({ point }) => point.evidence.map((photo) => ({
+          ...photo,
+          uploadedAt: photo.uploadedAt.toISOString(),
+          pointName: point.name,
+          tripCode: trip.tripCode,
+        }))),
+      ).sort((a, b) => b.uploadedAt.localeCompare(a.uploadedAt)),
+    }));
+    return { items, nextSkip: donations.length > take ? query.skip + take : null };
+  }
 
   /**
    * Lấy lịch sử quyên góp của user hiện tại

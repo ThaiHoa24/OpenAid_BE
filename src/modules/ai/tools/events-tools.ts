@@ -16,6 +16,7 @@ export interface SearchEventsArgs {
   itemTypeId?: string;
   from?: string; // ISO date
   to?: string;   // ISO date
+  ongoing?: boolean;
   skip?: number;
   take?: number;
 }
@@ -44,8 +45,10 @@ export class EventsTools {
   async searchEvents(
     args: SearchEventsArgs,
     actor: AuthenticatedUser | null, // null = guest
-  ): Promise<{ count: number; events: any[] }> {
+    eventIds?: string[],
+  ) {
     const where: Prisma.EventWhereInput = {};
+    if (eventIds) where.id = { in: eventIds };
 
     // Xử lý status theo quyền
     const requestedStatus = args.status?.toUpperCase();
@@ -93,6 +96,14 @@ export class EventsTools {
       if (args.to) where.startDate.lte = new Date(args.to);
     }
 
+    const now = new Date();
+    if (args.ongoing) {
+      where.AND = [
+        { startDate: { lte: now } },
+        { OR: [{ endDate: null }, { endDate: { gte: now } }] },
+      ];
+    }
+
     const skip = args.skip ?? 0;
     const take = Math.min(args.take ?? 10, 20);
 
@@ -105,6 +116,7 @@ export class EventsTools {
         select: {
           id: true,
           title: true,
+          imageUrl: true,
           description: true,
           location: true,
           category: true,
@@ -144,7 +156,6 @@ export class EventsTools {
       this.prisma.event.count({ where }),
     ]);
 
-    const now = new Date();
     const mapped = events.map((ev) => {
       const needs = ev.donationNeeds.map((n) => {
         const target = Number(n.targetQuantity);
@@ -168,8 +179,8 @@ export class EventsTools {
       const overallFillRatio = totalTarget > 0 ? totalReceived / totalTarget : 1;
 
       let statusLabel: 'Đang diễn ra' | 'Sắp diễn ra' | 'Cần hỗ trợ gấp' | 'Đã kết thúc' | 'Đã huỷ' = 'Đang diễn ra';
-      if (ev.status === EventStatus.CLOSED) statusLabel = 'Đã kết thúc';
-      else if (ev.status === EventStatus.CANCELLED) statusLabel = 'Đã huỷ';
+      if (ev.status === EventStatus.CANCELLED) statusLabel = 'Đã huỷ';
+      else if (ev.status === EventStatus.CLOSED || (ev.endDate && ev.endDate < now)) statusLabel = 'Đã kết thúc';
       else if (ev.startDate > now) statusLabel = 'Sắp diễn ra';
       else if (overallFillRatio < 0.4) statusLabel = 'Cần hỗ trợ gấp';
 
@@ -186,6 +197,7 @@ export class EventsTools {
       return {
         id: ev.id,
         title: ev.title,
+        imageUrl: ev.imageUrl,
         description: ev.description,
         location: ev.location,
         category: ev.category || 'Cứu trợ hiện vật',
