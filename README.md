@@ -84,7 +84,6 @@ Hệ thống tuân thủ mô hình **RBAC 2 tầng** (áp dụng đồng bộ ch
 ```text
 OpenAid_BE/
 ├── .github/workflows/ci.yml    # Pipeline CI: validate schema, build, lint, test
-├── docs/                       # Tài liệu đồ án, API Contract, SRS, ERD & sơ đồ thiết kế
 ├── prisma/
 │   ├── migrations/             # Lịch sử migrations PostgreSQL (init, otp_verification, chat_history, event_approval_workflow, event_image_url)
 │   ├── schema.prisma           # Models, enums & ràng buộc quan hệ (gồm Event.imageUrl, Event approval fields, ChatConversation, ChatMessage)
@@ -103,7 +102,6 @@ OpenAid_BE/
 │   ├── bootstrap.ts            # Cấu hình HTTP chung (CORS, /api prefix, Pipes, Interceptors, Swagger)
 │   └── main.ts                 # Bootstrap server
 ├── test/                       # E2E & compatibility tests
-├── compose.yaml                # Docker Compose cho Backend + PostgreSQL
 ├── Dockerfile                  # Multi-stage build Dockerfile
 ├── package.json
 └── README.md
@@ -212,8 +210,6 @@ Mở `/login` trên bản OpenAid kết nối với cơ sở dữ liệu demo Ai
 Bảng ghi trạng thái tổ chức lúc tạo dữ liệu. Nếu nhóm đã duyệt **Mái nhà sau bão**, trạng thái trên hệ thống sẽ thay đổi. Bốn tài khoản `defense.*` đã được cấp mật khẩu trên Aiven sau khi nạp dữ liệu demo. Chạy riêng `prisma/seed.mjs` của backend sẽ không tạo bốn tài khoản này.
 
 > **Chỉ dùng cho môi trường demo.** Bất kỳ ai đọc được README đều biết mật khẩu, kể cả mật khẩu Admin. Hãy đổi mật khẩu hoặc vô hiệu hóa các tài khoản này trước khi mở hệ thống cho người dùng thật.
-
-Xem [kịch bản bảo vệ, sáu mã tra cứu và cách quản lý dữ liệu mô phỏng trên Aiven](docs/demo-bao-ve.md). Script riêng `npm run prisma:seed:defense` mặc định chỉ xem trước trong bộ nhớ.
 
 ---
 
